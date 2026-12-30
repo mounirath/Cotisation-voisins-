@@ -23,6 +23,18 @@ export function getSessionToken(): string | null {
   return authToken;
 }
 
+export class ApiError extends Error {
+  status: number;
+  isBackendMissing: boolean;
+
+  constructor(message: string, status: number, isBackendMissing = false) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.isBackendMissing = isBackendMissing;
+  }
+}
+
 async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> | undefined),
@@ -34,9 +46,28 @@ async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T>
     headers['Content-Type'] = 'application/json';
   }
   const res = await fetch(url, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await res.json().catch(() => ({})) : {};
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
+    const serverError = (data as { error?: string }).error;
+    const isBackendMissing =
+      !isJson && (res.status === 404 || res.status === 405 || res.status === 502 || res.status === 503);
+    if (isBackendMissing) {
+      throw new ApiError(
+        'Le serveur backend (/api) n’est pas actif sur cet hébergement. Ouvrez l’application publiée ou un serveur Node.js (npm run start).',
+        res.status,
+        true
+      );
+    }
+    throw new ApiError(serverError || `HTTP ${res.status}`, res.status, false);
+  }
+  if (!isJson) {
+    throw new ApiError(
+      'Réponse serveur inattendue (hébergement statique sans serveur Node.js).',
+      res.status,
+      true
+    );
   }
   return data as T;
 }

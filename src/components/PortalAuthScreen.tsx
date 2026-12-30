@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Globe,
   KeyRound,
@@ -8,7 +9,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { api } from '../services/apiClient';
+import { ApiError, api } from '../services/apiClient';
 import type { LangCode } from '../types/condo';
 import type { PortalUser } from '../types/portal';
 
@@ -18,6 +19,7 @@ interface PortalAuthScreenProps {
   lang: LangCode;
   condoName: string;
   adminSetupRequired: boolean;
+  backendUnavailable?: boolean;
   onToggleLang: () => void;
   onAuthenticated: (token: string, user: PortalUser) => void;
 }
@@ -26,6 +28,7 @@ export function PortalAuthScreen({
   lang,
   condoName,
   adminSetupRequired,
+  backendUnavailable = false,
   onToggleLang,
   onAuthenticated,
 }: PortalAuthScreenProps) {
@@ -65,7 +68,15 @@ export function PortalAuthScreen({
         : await api.adminLogin(adminUsername, adminPassword);
       onAuthenticated(res.token, res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur de connexion.');
+      if (err instanceof ApiError && err.isBackendMissing) {
+        setError(
+          lang === 'fr'
+            ? `Serveur API introuvable sur ${window.location.hostname} (404). Cet hébergement statique ne lance pas le serveur Node.js ni le chat en direct.`
+            : `خادم التطبيق (/api) غير متوفر على ${window.location.hostname} (404). هذه الاستضافة الثابتة لا تشغّل الخادم أو المحادثة الفورية.`
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Erreur de connexion.');
+      }
     } finally {
       setBusy(false);
     }
@@ -87,7 +98,15 @@ export function PortalAuthScreen({
           : await api.tenantLogin(lotNumber, tenantPassword);
       onAuthenticated(res.token, res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur de connexion.');
+      if (err instanceof ApiError && err.isBackendMissing) {
+        setError(
+          lang === 'fr'
+            ? `Serveur API introuvable sur ${window.location.hostname} (404). Cet hébergement statique ne lance pas le serveur Node.js ni le chat en direct.`
+            : `خادم التطبيق (/api) غير متوفر على ${window.location.hostname} (404). هذه الاستضافة الثابتة لا تشغّل الخادم أو المحادثة الفورية.`
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Erreur de connexion.');
+      }
     } finally {
       setBusy(false);
     }
@@ -210,6 +229,24 @@ export function PortalAuthScreen({
                 {lang === 'fr' ? 'Session Admin' : 'حساب الإدارة'}
               </button>
             </div>
+
+            {backendUnavailable && (
+              <div className="mb-5 p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    {lang === 'fr'
+                      ? 'Serveur backend non actif sur ce domaine'
+                      : 'الخادم الخلفي غير مشغّل على هذا الرابط'}
+                  </p>
+                  <p>
+                    {lang === 'fr'
+                      ? `Le domaine « ${window.location.hostname} » sert uniquement l’interface statique (sans /api ni WebSocket). Utilisez le lien de l’application publiée depuis AI Studio ou un hébergement Node.js exécutant le serveur.`
+                      : `النطاق « ${window.location.hostname} » يعرض الواجهة فقط بدون خادم البيانات (/api) والمحادثة المباشرة. يرجى فتح رابط التطبيق المنشور من AI Studio أو استضافة تدعم Node.js.`}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {error && (
               <div className="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">

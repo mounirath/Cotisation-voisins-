@@ -80,6 +80,7 @@ export default function App() {
   });
 
   const [booting, setBooting] = useState(true);
+  const [backendUnavailable, setBackendUnavailable] = useState(false);
   const [adminSetupRequired, setAdminSetupRequired] = useState(false);
   const [condoName, setCondoName] = useState('Résidence Bâtiment 54');
   const [user, setUser] = useState<PortalUser | null>(null);
@@ -162,10 +163,13 @@ export default function App() {
     api
       .authStatus()
       .then((res) => {
+        setBackendUnavailable(false);
         setAdminSetupRequired(res.adminSetupRequired);
         setCondoName(res.condoName || 'Résidence Bâtiment 54');
       })
-      .catch(() => {})
+      .catch(() => {
+        setBackendUnavailable(true);
+      })
       .finally(() => setBooting(false));
   }, []);
 
@@ -373,6 +377,7 @@ export default function App() {
         lang={lang}
         condoName={condoName}
         adminSetupRequired={adminSetupRequired}
+        backendUnavailable={backendUnavailable}
         onToggleLang={() => setLang((prev) => (prev === 'fr' ? 'ar' : 'fr'))}
         onAuthenticated={handleAuthenticated}
       />
