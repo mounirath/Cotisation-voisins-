@@ -1,0 +1,6 @@
+{
+  "name": "Résidence 40 — Gestion de Copropriété",
+  "description": "Application web responsive pour la gestion transparente des cotisations des 40 voisins (#1 à #40), appels de fonds, reçus numériques, journal des dépenses et solde de caisse.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,417 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'mounirathdz@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() <= 20 && (d == '' || d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+    }
+
+    function isValidOptionalUrl(u) {
+      return u is string && u.size() <= 500 && (u == '' || u.matches('^https://.*'));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidCondoSettings(d) {
+      return d.keys().hasAll(['name', 'currency', 'totalUnits', 'initialized', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'address', 'currency', 'totalUnits', 'syndicName', 'bankName', 'iban', 'defaultAmount', 'initialized', 'updatedAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
+        && (!('address' in d) || (d.address is string && d.address.size() <= 240))
+        && d.currency is string && d.currency in ['DA', 'EUR', 'MAD', 'TND', 'USD']
+        && d.totalUnits is number && d.totalUnits == 40
+        && (!('syndicName' in d) || (d.syndicName is string && d.syndicName.size() <= 120))
+        && (!('bankName' in d) || (d.bankName is string && d.bankName.size() <= 120))
+        && (!('iban' in d) || (d.iban is string && d.iban.size() <= 80))
+        && (!('defaultAmount' in d) || (d.defaultAmount is number && d.defaultAmount >= 0 && d.defaultAmount <= 10000000))
+        && d.initialized is bool
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'email', 'role', 'lotNumber', 'preferredLang', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'role', 'lotNumber', 'preferredLang', 'createdAt', 'updatedAt'])
+        && isValidId(d.uid)
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 180
+        && (!('phone' in d) || (d.phone is string && d.phone.size() <= 40))
+        && d.role is string && d.role in ['syndic', 'voisin']
+        && d.lotNumber is number && d.lotNumber >= 0 && d.lotNumber <= 40
+        && d.preferredLang is string && d.preferredLang in ['fr', 'ar']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUnit(d) {
+      return d.keys().hasAll(['unitId', 'lotNumber', 'ownerName', 'email', 'phone', 'building', 'floor', 'ownerUid', 'updatedAt'])
+        && d.keys().hasOnly(['unitId', 'lotNumber', 'ownerName', 'email', 'phone', 'building', 'floor', 'surfaceM2', 'ownerUid', 'updatedAt'])
+        && isValidId(d.unitId)
+        && d.lotNumber is number && d.lotNumber >= 1 && d.lotNumber <= 40
+        && d.ownerName is string && d.ownerName.size() >= 1 && d.ownerName.size() <= 120
+        && d.email is string && d.email.size() <= 180
+        && d.phone is string && d.phone.size() <= 40
+        && d.building is string && d.building.size() <= 40
+        && d.floor is string && d.floor.size() <= 40
+        && (!('surfaceM2' in d) || (d.surfaceM2 is number && d.surfaceM2 >= 0 && d.surfaceM2 <= 10000))
+        && d.ownerUid is string && d.ownerUid.size() <= 128
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCampaign(d) {
+      return d.keys().hasAll(['campaignId', 'title', 'description', 'amountPerUnit', 'dueDate', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['campaignId', 'title', 'description', 'amountPerUnit', 'dueDate', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(d.campaignId)
+        && d.title is string && d.title.size() >= 2 && d.title.size() <= 160
+        && d.description is string && d.description.size() <= 1000
+        && d.amountPerUnit is number && d.amountPerUnit > 0 && d.amountPerUnit <= 100000000
+        && d.dueDate is string && d.dueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.status is string && d.status in ['active', 'closed', 'draft']
+        && isValidId(d.createdBy)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUnitStatus(d) {
+      return d.keys().hasAll(['statusId', 'campaignId', 'unitId', 'lotNumber', 'ownerUid', 'amountDue', 'amountPaid', 'status', 'lastPaymentDate', 'reminderCount', 'lastReminderAt', 'updatedAt'])
+        && d.keys().hasOnly(['statusId', 'campaignId', 'unitId', 'lotNumber', 'ownerUid', 'amountDue', 'amountPaid', 'status', 'lastPaymentDate', 'reminderCount', 'lastReminderAt', 'updatedAt'])
+        && isValidId(d.statusId)
+        && isValidId(d.campaignId)
+        && isValidId(d.unitId)
+        && d.lotNumber is number && d.lotNumber >= 1 && d.lotNumber <= 40
+        && d.ownerUid is string && d.ownerUid.size() <= 128
+        && d.amountDue is number && d.amountDue >= 0 && d.amountDue <= 100000000
+        && d.amountPaid is number && d.amountPaid >= 0 && d.amountPaid <= 100000000
+        && d.status is string && d.status in ['paid', 'partial', 'pending', 'overdue']
+        && isValidDateStr(d.lastPaymentDate)
+        && d.reminderCount is number && d.reminderCount >= 0 && d.reminderCount <= 1000
+        && d.lastReminderAt is string && d.lastReminderAt.size() <= 40
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPayment(d) {
+      return d.keys().hasAll(['paymentId', 'campaignId', 'unitId', 'lotNumber', 'payerUid', 'payerName', 'amount', 'paymentDate', 'method', 'reference', 'proofUrl', 'status', 'receiptNumber', 'notes', 'createdBy', 'validatedBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['paymentId', 'campaignId', 'unitId', 'lotNumber', 'payerUid', 'payerName', 'amount', 'paymentDate', 'method', 'reference', 'proofUrl', 'status', 'receiptNumber', 'notes', 'createdBy', 'validatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(d.paymentId)
+        && isValidId(d.campaignId)
+        && isValidId(d.unitId)
+        && d.lotNumber is number && d.lotNumber >= 1 && d.lotNumber <= 40
+        && d.payerUid is string && d.payerUid.size() <= 128
+        && d.payerName is string && d.payerName.size() >= 1 && d.payerName.size() <= 120
+        && d.amount is number && d.amount > 0 && d.amount <= 100000000
+        && d.paymentDate is string && d.paymentDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.method is string && d.method in ['cash', 'transfer', 'check']
+        && d.reference is string && d.reference.size() <= 100
+        && isValidOptionalUrl(d.proofUrl)
+        && d.status is string && d.status in ['pending_validation', 'validated', 'rejected']
+        && d.receiptNumber is string && d.receiptNumber.size() <= 64
+        && d.notes is string && d.notes.size() <= 600
+        && isValidId(d.createdBy)
+        && d.validatedBy is string && d.validatedBy.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidExpense(d) {
+      return d.keys().hasAll(['expenseId', 'title', 'description', 'amount', 'expenseDate', 'category', 'vendor', 'receiptRef', 'receiptUrl', 'visibility', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['expenseId', 'title', 'description', 'amount', 'expenseDate', 'category', 'vendor', 'receiptRef', 'receiptUrl', 'visibility', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(d.expenseId)
+        && d.title is string && d.title.size() >= 2 && d.title.size() <= 180
+        && d.description is string && d.description.size() <= 1200
+        && d.amount is number && d.amount > 0 && d.amount <= 1000000000
+        && d.expenseDate is string && d.expenseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.category is string && d.category in ['ascenseur', 'eclairage', 'entretien', 'plomberie', 'securite', 'jardinage', 'administratif', 'autre']
+        && d.vendor is string && d.vendor.size() <= 140
+        && d.receiptRef is string && d.receiptRef.size() <= 100
+        && isValidOptionalUrl(d.receiptUrl)
+        && d.visibility == 'public'
+        && isValidId(d.createdBy)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTreasurySummary(d) {
+      return d.keys().hasAll(['totalCollected', 'totalSpent', 'netBalance', 'totalExpected', 'paidCount', 'partialCount', 'pendingCount', 'overdueCount', 'totalUnits', 'activeCampaignId', 'activeCampaignTitle', 'activeCampaignDueDate', 'activeCampaignAmount', 'updatedAt'])
+        && d.keys().hasOnly(['totalCollected', 'totalSpent', 'netBalance', 'totalExpected', 'paidCount', 'partialCount', 'pendingCount', 'overdueCount', 'totalUnits', 'activeCampaignId', 'activeCampaignTitle', 'activeCampaignDueDate', 'activeCampaignAmount', 'updatedAt'])
+        && d.totalCollected is number && d.totalCollected >= 0
+        && d.totalSpent is number && d.totalSpent >= 0
+        && d.netBalance is number
+        && d.totalExpected is number && d.totalExpected >= 0
+        && d.paidCount is number && d.paidCount >= 0 && d.paidCount <= 40
+        && d.partialCount is number && d.partialCount >= 0 && d.partialCount <= 40
+        && d.pendingCount is number && d.pendingCount >= 0 && d.pendingCount <= 40
+        && d.overdueCount is number && d.overdueCount >= 0 && d.overdueCount <= 40
+        && d.totalUnits is number && d.totalUnits == 40
+        && d.activeCampaignId is string && d.activeCampaignId.size() <= 64
+        && d.activeCampaignTitle is string && d.activeCampaignTitle.size() <= 160
+        && isValidDateStr(d.activeCampaignDueDate)
+        && d.activeCampaignAmount is number && d.activeCampaignAmount >= 0
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidNotification(d) {
+      return d.keys().hasAll(['notificationId', 'targetUid', 'targetLot', 'type', 'title', 'message', 'isRead', 'createdBy', 'createdAt'])
+        && d.keys().hasOnly(['notificationId', 'targetUid', 'targetLot', 'type', 'title', 'message', 'isRead', 'createdBy', 'createdAt'])
+        && isValidId(d.notificationId)
+        && d.targetUid is string && d.targetUid.size() >= 1 && d.targetUid.size() <= 128
+        && d.targetLot is number && d.targetLot >= 0 && d.targetLot <= 40
+        && d.type is string && d.type in ['campaign', 'payment_confirmed', 'payment_rejected', 'reminder', 'expense']
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 160
+        && d.message is string && d.message.size() >= 1 && d.message.size() <= 800
+        && d.isRead is bool
+        && isValidId(d.createdBy)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['logId', 'action', 'entityType', 'entityId', 'actorUid', 'actorEmail', 'summary', 'amount', 'createdAt'])
+        && d.keys().hasOnly(['logId', 'action', 'entityType', 'entityId', 'actorUid', 'actorEmail', 'summary', 'amount', 'createdAt'])
+        && isValidId(d.logId)
+        && d.action is string && d.action.size() >= 1 && d.action.size() <= 80
+        && d.entityType is string && d.entityType in ['campaign', 'unit', 'payment', 'expense', 'notification', 'settings', 'lotClaim']
+        && isValidId(d.entityId)
+        && isValidId(d.actorUid)
+        && d.actorEmail is string && d.actorEmail.size() <= 180
+        && d.summary is string && d.summary.size() >= 1 && d.summary.size() <= 400
+        && d.amount is number && d.amount >= 0
+        && d.createdAt is timestamp;
+    }
+
+    function isValidLotClaim(d) {
+      return d.keys().hasAll(['claimId', 'uid', 'email', 'displayName', 'phone', 'requestedLotNumber', 'unitId', 'note', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['claimId', 'uid', 'email', 'displayName', 'phone', 'requestedLotNumber', 'unitId', 'note', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(d.claimId)
+        && isValidId(d.uid)
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 180
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120
+        && d.phone is string && d.phone.size() <= 40
+        && d.requestedLotNumber is number && d.requestedLotNumber >= 1 && d.requestedLotNumber <= 40
+        && isValidId(d.unitId)
+        && d.note is string && d.note.size() <= 400
+        && d.status is string && d.status in ['pending', 'approved', 'rejected']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admins registry
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // Condo Settings (non-PII general config)
+    match /settings/{docId} {
+      allow get: if isValidId(docId) && isVerified();
+      allow list: if false;
+      allow create: if isValidId(docId) && isValidCondoSettings(incoming()) && incoming().updatedAt == request.time && isAdmin();
+      allow update: if isValidId(docId) && isValidCondoSettings(incoming()) && incoming().updatedAt == request.time && isAdmin();
+      allow delete: if false;
+    }
+
+    // Transparent Treasury Summary (zero PII)
+    match /treasury/{docId} {
+      allow get: if isValidId(docId) && isVerified();
+      allow list: if false;
+      allow create: if isValidId(docId) && isValidTreasurySummary(incoming()) && incoming().updatedAt == request.time && isAdmin();
+      allow update: if isValidId(docId) && isValidTreasurySummary(incoming()) && incoming().updatedAt == request.time && isAdmin();
+      allow delete: if false;
+    }
+
+    // User Profiles (PII isolated)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(uid) && incoming().role == 'voisin' && incoming().lotNumber == 0) ||
+          isAdmin()
+        );
+      allow update: if isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(uid) && incoming().role == existing().role && incoming().lotNumber == existing().lotNumber && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'preferredLang', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // 40 Units / Neighbors (PII strictly restricted to owner or admin)
+    match /units/{unitId} {
+      allow get: if isValidId(unitId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(unitId) && isValidUnit(incoming()) && incoming().updatedAt == request.time && isAdmin();
+      allow update: if isValidId(unitId) && isValidUnit(incoming()) && incoming().unitId == existing().unitId && incoming().lotNumber == existing().lotNumber && incoming().updatedAt == request.time && isAdmin();
+      allow delete: if isValidId(unitId) && isAdmin();
+    }
+
+    // Campaigns (Appels de fonds)
+    match /campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (isAdmin() || (isVerified() && existing().status in ['active', 'closed']));
+      allow list: if isAdmin() || (isVerified() && resource.data.status in ['active', 'closed']);
+      allow create: if isValidId(campaignId) && isValidCampaign(incoming()) && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time && isAdmin();
+      allow update: if isValidId(campaignId) && isValidCampaign(incoming()) && incoming().campaignId == existing().campaignId && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && isAdmin();
+      allow delete: if isValidId(campaignId) && isAdmin();
+    }
+
+    // Per-Unit Payment Statuses (40 rows per campaign)
+    match /unitStatuses/{statusId} {
+      allow get: if isValidId(statusId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(statusId) && isValidUnitStatus(incoming()) && incoming().updatedAt == request.time && isAdmin();
+      allow update: if isValidId(statusId) && isValidUnitStatus(incoming()) && incoming().statusId == existing().statusId && incoming().campaignId == existing().campaignId && incoming().unitId == existing().unitId && incoming().updatedAt == request.time && isAdmin();
+      allow delete: if isValidId(statusId) && isAdmin();
+    }
+
+    // Payments / Contributions
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isVerified() && existing().payerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.payerUid == request.auth.uid);
+      allow create: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().paymentId == paymentId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerified()
+            && incoming().payerUid == request.auth.uid
+            && incoming().status == 'pending_validation'
+            && incoming().receiptNumber == ''
+            && incoming().validatedBy == ''
+            && exists(/databases/$(database)/documents/campaigns/$(incoming().campaignId))
+            && get(/databases/$(database)/documents/units/$(incoming().unitId)).data.ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/units/$(incoming().unitId)).data.lotNumber == incoming().lotNumber
+          )
+        );
+      allow update: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().paymentId == existing().paymentId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // Expenses (Public condo transparency journal)
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && (isAdmin() || (isVerified() && existing().visibility == 'public'));
+      allow list: if isAdmin() || (isVerified() && resource.data.visibility == 'public');
+      allow create: if isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().expenseId == expenseId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().expenseId == existing().expenseId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    // Notifications (broadcast 'all' or targeted to specific uid)
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || (isVerified() && (existing().targetUid == request.auth.uid || existing().targetUid == 'all')));
+      allow list: if isAdmin() || (isVerified() && (resource.data.targetUid == request.auth.uid || resource.data.targetUid == 'all'));
+      allow create: if isValidId(notificationId) && isValidNotification(incoming()) && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && isAdmin();
+      allow update: if isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().notificationId == existing().notificationId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (isVerified() && existing().targetUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']))
+        );
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // Immutable Audit Logs (Syndic read & append-only)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().logId == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Lot Claims (Neighbor links Google account to Lot #1-#40)
+    match /lotClaims/{claimId} {
+      allow get: if isValidId(claimId) && (isAdmin() || (isVerified() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(claimId)
+        && isValidLotClaim(incoming())
+        && incoming().claimId == claimId
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isVerified();
+      allow update: if isValidId(claimId)
+        && isValidLotClaim(incoming())
+        && incoming().claimId == existing().claimId
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(claimId) && isAdmin();
+    }
+  }
+}
