@@ -1,0 +1,424 @@
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  Globe,
+  KeyRound,
+  MessageSquare,
+  ShieldCheck,
+  Users,
+  Wrench,
+} from 'lucide-react';
+import { api } from '../services/apiClient';
+import type { LangCode } from '../types/condo';
+import type { PortalUser } from '../types/portal';
+
+const HERO_IMAGE = '/src/assets/images/residence_courtyard_hero_1798625466962.jpg';
+
+interface PortalAuthScreenProps {
+  lang: LangCode;
+  condoName: string;
+  adminSetupRequired: boolean;
+  onToggleLang: () => void;
+  onAuthenticated: (token: string, user: PortalUser) => void;
+}
+
+export function PortalAuthScreen({
+  lang,
+  condoName,
+  adminSetupRequired,
+  onToggleLang,
+  onAuthenticated,
+}: PortalAuthScreenProps) {
+  const [roleTab, setRoleTab] = useState<'tenant' | 'admin'>('tenant');
+  const [tenantMode, setTenantMode] = useState<'login' | 'register'>('login');
+  const [imgFailed, setImgFailed] = useState(false);
+
+  // Admin state (non-secret username suggestion only; password is never hardcoded)
+  const [adminUsername, setAdminUsername] = useState('admin54');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminPasswordConfirm, setAdminPasswordConfirm] = useState('');
+
+  // Tenant state
+  const [lotNumber, setLotNumber] = useState(1);
+  const [tenantName, setTenantName] = useState('');
+  const [tenantPhone, setTenantPhone] = useState('');
+  const [tenantPassword, setTenantPassword] = useState('');
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (adminSetupRequired && adminPassword !== adminPasswordConfirm) {
+      setError(
+        lang === 'fr'
+          ? 'Les deux mots de passe ne correspondent pas.'
+          : 'كلمتا المرور غير متطابقتين.'
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = adminSetupRequired
+        ? await api.adminSetup(adminUsername, adminPassword)
+        : await api.adminLogin(adminUsername, adminPassword);
+      onAuthenticated(res.token, res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de connexion.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTenantSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res =
+        tenantMode === 'register'
+          ? await api.tenantRegister({
+              lotNumber,
+              fullName: tenantName,
+              phone: tenantPhone,
+              password: tenantPassword,
+            })
+          : await api.tenantLogin(lotNumber, tenantPassword);
+      onAuthenticated(res.token, res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de connexion.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F4F6F8] text-slate-900 flex flex-col">
+      <header className="h-16 bg-white border-b border-slate-200 px-6 lg:px-10 flex items-center justify-between gap-6">
+        <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+          {condoName || 'Résidence Bâtiment 54'}
+        </span>
+
+        <div className="hidden md:flex items-center gap-5 text-sm text-slate-600">
+          <span>40 Lots</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>{lang === 'fr' ? 'Travaux & Dépenses' : 'الأشغال والمصاريف'}</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>{lang === 'fr' ? 'Discussion en direct' : 'محادثة مباشرة'}</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleLang}
+          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Globe className="w-3.5 h-3.5" />
+          {lang === 'fr' ? 'العربية' : 'Français'}
+        </button>
+      </header>
+
+      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-8 lg:py-14 grid lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
+        {/* Hero Column */}
+        <section className="lg:col-span-7 relative rounded-2xl overflow-hidden bg-slate-900 min-h-[340px] lg:min-h-[540px] border border-slate-200">
+          {!imgFailed ? (
+            <img
+              src={HERO_IMAGE}
+              alt="Résidence Bâtiment 54"
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+          ) : (
+            <div className="absolute inset-0 bg-gradient-to-br from-slate-800 via-teal-900 to-slate-900" />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/20" />
+
+          <div className="relative z-10 h-full flex flex-col justify-end p-6 sm:p-8 lg:p-12 text-white">
+            <p className="text-xs font-medium text-teal-200 mb-3 tracking-wide">
+              {lang === 'fr'
+                ? 'Copropriété transparente — 40 voisins (#1 à #40)'
+                : 'إقامة شفافة — 40 جاراً (#1 إلى #40)'}
+            </p>
+            <h1 className="text-3xl lg:text-5xl font-bold leading-tight mb-4 max-w-2xl [text-wrap:balance]">
+              {lang === 'fr'
+                ? 'Gestion des travaux, cotisations et vie du bâtiment'
+                : 'تسيير الأشغال والاشتراكات والتواصل بين الجيران'}
+            </h1>
+            <p className="text-sm lg:text-base text-slate-200 leading-relaxed max-w-xl mb-8">
+              {lang === 'fr'
+                ? 'Suivez les dépenses accomplies et les futurs travaux prévus, consultez les annonces utiles et échangez instantanément entre voisins avec photos et liens.'
+                : 'تابع المصاريف المنجزة والأشغال المستقبلية المبرمجة، واطلع على الإعلانات الهامة وتواصل فوراً مع جيرانك مع مشاركة الصور والروابط.'}
+            </p>
+
+            <div className="grid sm:grid-cols-3 gap-4 border-t border-white/20 pt-6">
+              <div className="flex items-start gap-2.5">
+                <Wrench className="w-4 h-4 text-teal-300 mt-0.5 shrink-0" />
+                <span className="text-xs lg:text-sm text-white/95">
+                  {lang === 'fr' ? 'Travaux accomplis & futurs prévus' : 'الأشغال المنجزة والمستقبلية'}
+                </span>
+              </div>
+              <div className="flex items-start gap-2.5">
+                <MessageSquare className="w-4 h-4 text-teal-300 mt-0.5 shrink-0" />
+                <span className="text-xs lg:text-sm text-white/95">
+                  {lang === 'fr' ? 'Chat temps réel & boîte privée' : 'محادثة فورية وبريد خاص'}
+                </span>
+              </div>
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-teal-300 mt-0.5 shrink-0" />
+                <span className="text-xs lg:text-sm text-white/95">
+                  {lang === 'fr' ? 'Sessions Admin & Locataire sécurisées' : 'جلسات آمنة للمسير والسكان'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Auth Form Column */}
+        <section className="lg:col-span-5 flex flex-col justify-center">
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8">
+            {/* Role Tabs */}
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl mb-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setRoleTab('tenant');
+                  setError(null);
+                }}
+                className={`py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  roleTab === 'tenant'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Users className="w-4 h-4" />
+                {lang === 'fr' ? 'Session Locataire' : 'حساب الساكن'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRoleTab('admin');
+                  setError(null);
+                }}
+                className={`py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  roleTab === 'admin'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <KeyRound className="w-4 h-4" />
+                {lang === 'fr' ? 'Session Admin' : 'حساب الإدارة'}
+              </button>
+            </div>
+
+            {error && (
+              <div className="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
+                {error}
+              </div>
+            )}
+
+            {roleTab === 'admin' ? (
+              <form onSubmit={handleAdminSubmit} className="space-y-4">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">
+                    {adminSetupRequired
+                      ? lang === 'fr'
+                        ? 'Configurer l’accès Administrateur'
+                        : 'تهيئة حساب الإدارة'
+                      : lang === 'fr'
+                      ? 'Connexion Administration'
+                      : 'دخول الإدارة'}
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-1">
+                    {adminSetupRequired
+                      ? lang === 'fr'
+                        ? 'Première ouverture : définissez le mot de passe sécurisé pour votre session administrateur (modifiable ensuite dans les paramètres).'
+                        : 'التهيئة الأولى: حدد كلمة المرور الآمنة لحساب الإدارة (قابلة للتعديل لاحقاً من الإعدادات).'
+                      : lang === 'fr'
+                      ? 'Connectez-vous avec votre identifiant administrateur (modifiable dans les paramètres).'
+                      : 'قم بتسجيل الدخول باسم المستخدم وكلمة المرور الخاصة بالإدارة.'}
+                  </p>
+                </div>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  {lang === 'fr' ? 'Identifiant' : 'اسم المستخدم'}
+                  <input
+                    required
+                    value={adminUsername}
+                    onChange={(e) => setAdminUsername(e.target.value)}
+                    autoComplete="username"
+                    dir="ltr"
+                    className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  />
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  {lang === 'fr' ? 'Mot de passe' : 'كلمة المرور'}
+                  <input
+                    required
+                    type="password"
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    autoComplete={adminSetupRequired ? 'new-password' : 'current-password'}
+                    className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  />
+                </label>
+
+                {adminSetupRequired && (
+                  <label className="block text-xs font-medium text-slate-700">
+                    {lang === 'fr' ? 'Confirmer le mot de passe' : 'تأكيد كلمة المرور'}
+                    <input
+                      required
+                      type="password"
+                      value={adminPasswordConfirm}
+                      onChange={(e) => setAdminPasswordConfirm(e.target.value)}
+                      autoComplete="new-password"
+                      className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                    />
+                  </label>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
+                >
+                  {busy
+                    ? '...'
+                    : adminSetupRequired
+                    ? lang === 'fr' ? 'Activer et se connecter' : 'تفعيل والدخول'
+                    : lang === 'fr' ? 'Ouvrir la session Admin' : 'دخول الإدارة'}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleTenantSubmit} className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xl font-bold text-slate-900">
+                      {tenantMode === 'login'
+                        ? lang === 'fr' ? 'Connexion Locataire' : 'دخول الساكن'
+                        : lang === 'fr' ? 'Activer mon lot (#1–#40)' : 'تفعيل شقتي (#1–#40)'}
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-1">
+                      {lang === 'fr'
+                        ? 'Accédez aux travaux accomplis, futurs travaux, annonces et discussion.'
+                        : 'اطلع على الأشغال المنجزة والمستقبلية والإعلانات والمحادثة.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTenantMode('login');
+                      setError(null);
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                      tenantMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'fr' ? 'Se connecter' : 'دخول'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTenantMode('register');
+                      setError(null);
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                      tenantMode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'fr' ? 'Activer mon lot' : 'تفعيل حسابي'}
+                  </button>
+                </div>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  {lang === 'fr' ? 'Numéro de lot / voisin (1 à 40)' : 'رقم الشقة (1 إلى 40)'}
+                  <select
+                    value={lotNumber}
+                    onChange={(e) => setLotNumber(Number(e.target.value))}
+                    className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-teal-600 tabular-nums"
+                  >
+                    {Array.from({ length: 40 }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {lang === 'fr' ? `Lot #${n}` : `شقة #${n}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {tenantMode === 'register' && (
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <label className="block text-xs font-medium text-slate-700">
+                      {lang === 'fr' ? 'Votre nom' : 'الاسم'}
+                      <input
+                        value={tenantName}
+                        onChange={(e) => setTenantName(e.target.value)}
+                        placeholder={lang === 'fr' ? 'Nom & prénom' : 'الاسم الكامل'}
+                        className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                      />
+                    </label>
+                    <label className="block text-xs font-medium text-slate-700">
+                      {lang === 'fr' ? 'Téléphone' : 'الهاتف'}
+                      <input
+                        value={tenantPhone}
+                        onChange={(e) => setTenantPhone(e.target.value)}
+                        className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:border-teal-600"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <label className="block text-xs font-medium text-slate-700">
+                  {lang === 'fr' ? 'Mot de passe' : 'كلمة المرور'}
+                  <input
+                    required
+                    type="password"
+                    minLength={4}
+                    value={tenantPassword}
+                    onChange={(e) => setTenantPassword(e.target.value)}
+                    autoComplete={tenantMode === 'register' ? 'new-password' : 'current-password'}
+                    className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  />
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
+                >
+                  {busy
+                    ? '...'
+                    : tenantMode === 'register'
+                    ? lang === 'fr' ? 'Créer mon accès Locataire' : 'إنشاء حساب الساكن'
+                    : lang === 'fr' ? 'Entrer dans mon espace' : 'الدخول إلى حسابي'}
+                </button>
+              </form>
+            )}
+
+            <div className="mt-6 pt-5 border-t border-slate-100 space-y-2 text-xs text-slate-600">
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                <span>
+                  {lang === 'fr'
+                    ? 'Aucun compte Google requis : connexion immédiate sur mobile et ordinateur.'
+                    : 'دخول فوري على الهاتف والكمبيوتر بدون الحاجة لحساب Google.'}
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                <span>
+                  {lang === 'fr'
+                    ? 'Mots de passe chiffrés côté serveur et modifiables à tout moment.'
+                    : 'كلمات المرور مشفرة على الخادم وقابلة للتعديل في أي وقت.'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

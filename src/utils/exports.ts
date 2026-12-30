@@ -17,6 +17,10 @@ import type {
   Payment,
 } from '../types/condo';
 
+type AnyCampaign = Omit<Campaign, 'createdAt'> & { createdAt?: unknown };
+type AnyCondoSettings = Omit<CondoSettings, 'updatedAt'> & { updatedAt?: unknown };
+type AnyPayment = Omit<Payment, 'createdAt'> & { createdAt?: unknown };
+
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -38,8 +42,8 @@ function escapeCsvCell(value: unknown): string {
 
 export function exportNeighborsCsv(
   rows: EnrichedUnit[],
-  settings: CondoSettings | null,
-  campaign: Campaign | null
+  settings: AnyCondoSettings | null,
+  campaign: AnyCampaign | null
 ) {
   const header = [
     'Lot',
@@ -85,7 +89,7 @@ export function exportNeighborsCsv(
 
 export function exportNeighborsExcel(
   rows: EnrichedUnit[],
-  campaign: Campaign | null
+  campaign: AnyCampaign | null
 ) {
   const data = rows.map((r) => ({
     Lot: `#${r.unit.lotNumber}`,
@@ -110,8 +114,8 @@ export function exportNeighborsExcel(
 
 export function exportNeighborsPdf(
   rows: EnrichedUnit[],
-  settings: CondoSettings | null,
-  campaign: Campaign | null
+  settings: AnyCondoSettings | null,
+  campaign: AnyCampaign | null
 ) {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const currency = settings?.currency || 'DA';
@@ -200,7 +204,7 @@ export function exportExpensesExcel(expenses: Expense[]) {
 
 export function exportExpensesPdf(
   expenses: Expense[],
-  settings: CondoSettings | null,
+  settings: AnyCondoSettings | null,
   totalCollected: number
 ) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
@@ -241,8 +245,8 @@ export function exportExpensesPdf(
 }
 
 export function downloadReceiptPdf(
-  payment: Payment,
-  settings: CondoSettings | null,
+  payment: AnyPayment,
+  settings: AnyCondoSettings | null,
   campaignTitle: string,
   lang: LangCode = 'fr'
 ) {

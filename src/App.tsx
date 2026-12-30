@@ -1,255 +1,265 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
   Building2,
-  ClipboardList,
+  Download,
   Globe,
+  Inbox,
   LayoutDashboard,
   LogOut,
   Megaphone,
   Menu,
-  Receipt,
+  MessageSquare,
+  Plus,
   Settings,
   Users,
   Wallet,
+  Wrench,
   X,
 } from 'lucide-react';
-import { auth, googleProvider } from './lib/firebase';
-import { DICTIONARY } from './i18n/translations';
+import { DICTIONARY, formatDate, formatMoney } from './i18n/translations';
 import {
-  createCampaign,
-  declareResidentPayment,
-  ensureUserProfile,
-  initializeCondo,
-  loadResidentData,
-  loadSyndicData,
-  markNotificationRead,
-  recordSyndicPayment,
-  rejectResidentPayment,
-  removeExpense,
-  reviewLotClaim,
-  saveExpense,
-  saveSettings,
-  sendReminders,
-  setCampaignStatus,
-  submitLotClaim,
-  updateUnitInfo,
-  updateUserLang,
-  validateResidentPayment,
-} from './services/condoService';
-import type {
-  AuditLog,
-  Campaign,
-  CondoSettings,
-  EnrichedUnit,
-  Expense,
-  LangCode,
-  LotClaim,
-  NotificationItem,
-  Payment,
-  TreasurySummary,
-  Unit,
-  UnitStatus,
-  UserProfile,
+  api,
+  createRealtimeSocket,
+  getSessionToken,
+  setSessionToken,
+} from './services/apiClient';
+import {
+  CURRENCIES,
+  type CurrencyCode,
+  type EnrichedUnit,
+  type LangCode,
+  type PaymentMethod,
 } from './types/condo';
-import { AuthScreen } from './components/AuthScreen';
-import { SyndicDashboard } from './components/SyndicDashboard';
-import { NeighborsView } from './components/NeighborsView';
-import { CampaignsView } from './components/CampaignsView';
-import { PaymentsView } from './components/PaymentsView';
-import { ExpensesView } from './components/ExpensesView';
-import { AuditSettingsView } from './components/AuditSettingsView';
-import { ResidentPortal } from './components/ResidentPortal';
+import {
+  type InboxContact,
+  type OnlineUser,
+  type PortalAnnouncement,
+  type PortalAuditLog,
+  type PortalCampaign,
+  type PortalChatMessage,
+  type PortalExpense,
+  type PortalInboxMessage,
+  type PortalPayment,
+  type PortalSettings,
+  type PortalSummary,
+  type PortalUnit,
+  type PortalUnitStatus,
+  type PortalUser,
+} from './types/portal';
+import { PortalAuthScreen } from './components/PortalAuthScreen';
+import { WorksAndExpensesView } from './components/WorksAndExpensesView';
+import { AnnouncementsView } from './components/AnnouncementsView';
+import { ChatAndInboxView } from './components/ChatAndInboxView';
+import { AdminCredentialsCard } from './components/AdminCredentialsCard';
+import { PaymentStatusIndicator, UnitStatusIndicator, unitTileClasses } from './components/StatusLabel';
 import {
   BulkReminderModal,
   CampaignModal,
-  ExpenseModal,
-  UnitDrawer,
+  DeclarePaymentModal,
 } from './components/Modals';
+import { downloadReceiptPdf, exportNeighborsExcel, exportNeighborsPdf } from './utils/exports';
 
-type SyndicTab = 'dashboard' | 'neighbors' | 'campaigns' | 'payments' | 'expenses' | 'audit';
+type NavTab =
+  | 'dashboard'
+  | 'neighbors'
+  | 'campaigns'
+  | 'payments'
+  | 'works'
+  | 'announcements'
+  | 'chat'
+  | 'inbox'
+  | 'settings';
 
 export default function App() {
-  const [authReady, setAuthReady] = useState(false);
-  const [fbUser, setFbUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [lang, setLang] = useState<LangCode>(() => {
     try {
-      return localStorage.getItem('copro40_lang') === 'ar' ? 'ar' : 'fr';
+      return localStorage.getItem('copro54_lang') === 'ar' ? 'ar' : 'fr';
     } catch {
       return 'fr';
     }
   });
 
-  const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [dataLoading, setDataLoading] = useState(false);
-  const [dataError, setDataError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [booting, setBooting] = useState(true);
+  const [adminSetupRequired, setAdminSetupRequired] = useState(false);
+  const [condoName, setCondoName] = useState('Résidence Bâtiment 54');
+  const [user, setUser] = useState<PortalUser | null>(null);
+  const [adminUsername, setAdminUsername] = useState('admin54');
+  const [envOverrideActive, setEnvOverrideActive] = useState(false);
 
-  // Syndic navigation & mobile drawer
-  const [activeTab, setActiveTab] = useState<SyndicTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [loadingData, setLoadingData] = useState(false);
 
-  // Shared & Syndic data
-  const [settings, setSettings] = useState<CondoSettings | null>(null);
-  const [treasury, setTreasury] = useState<TreasurySummary | null>(null);
-  const [units, setUnits] = useState<Unit[]>([]);
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [unitStatuses, setUnitStatuses] = useState<UnitStatus[]>([]);
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [lotClaims, setLotClaims] = useState<LotClaim[]>([]);
+  // Condo state
+  const [settings, setSettings] = useState<PortalSettings | null>(null);
+  const [units, setUnits] = useState<PortalUnit[]>([]);
+  const [myUnit, setMyUnit] = useState<PortalUnit | null>(null);
+  const [campaigns, setCampaigns] = useState<PortalCampaign[]>([]);
+  const [unitStatuses, setUnitStatuses] = useState<PortalUnitStatus[]>([]);
+  const [payments, setPayments] = useState<PortalPayment[]>([]);
+  const [expenses, setExpenses] = useState<PortalExpense[]>([]);
+  const [announcements, setAnnouncements] = useState<PortalAnnouncement[]>([]);
+  const [auditLogs, setAuditLogs] = useState<PortalAuditLog[]>([]);
+  const [summary, setSummary] = useState<PortalSummary>({
+    totalCollected: 0,
+    totalSpent: 0,
+    totalPlanned: 0,
+    netBalance: 0,
+    paidCount: 0,
+  });
 
-  // Resident data
-  const [myUnit, setMyUnit] = useState<Unit | null>(null);
+  // Real-time chat & inbox
+  const [chatMessages, setChatMessages] = useState<PortalChatMessage[]>([]);
+  const [inboxMessages, setInboxMessages] = useState<PortalInboxMessage[]>([]);
+  const [contacts, setContacts] = useState<InboxContact[]>([]);
+  const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
 
-  // Modals
-  const [selectedUnit, setSelectedUnit] = useState<EnrichedUnit | null>(null);
-  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
-  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  // Modals & filters
+  const [neighborSearch, setNeighborSearch] = useState('');
+  const [neighborFilter, setNeighborFilter] = useState<'all' | 'paid' | 'partial' | 'pending' | 'overdue'>('all');
+  const [selectedLot, setSelectedLot] = useState<PortalUnit | null>(null);
   const [campaignModalOpen, setCampaignModalOpen] = useState(false);
   const [bulkReminderOpen, setBulkReminderOpen] = useState(false);
-  const [initializing, setInitializing] = useState(false);
+  const [declareOpen, setDeclareOpen] = useState(false);
+
+  // Unit Drawer form state
+  const [editOwner, setEditOwner] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
+  const [resetPwd, setResetPwd] = useState('');
+
+  // Settings form state
+  const [sName, setSName] = useState('');
+  const [sAddress, setSAddress] = useState('');
+  const [sCurrency, setSCurrency] = useState<CurrencyCode>('DA');
+  const [sSyndic, setSSyndic] = useState('');
+  const [sBank, setSBank] = useState('');
+  const [sIban, setSIban] = useState('');
+  const [sDefault, setSDefault] = useState('5000');
 
   const t = DICTIONARY[lang];
+  const currency = settings?.currency || 'DA';
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3500);
+    window.setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3200);
   }, []);
 
   useEffect(() => {
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
     document.documentElement.lang = lang;
     try {
-      localStorage.setItem('copro40_lang', lang);
+      localStorage.setItem('copro54_lang', lang);
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [lang]);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFbUser(user);
-      setAuthError(null);
-      if (user) {
-        try {
-          const prof = await ensureUserProfile(
-            user.uid,
-            user.email || '',
-            user.displayName || '',
-            user.emailVerified
-          );
-          setProfile(prof);
-          if (prof.preferredLang === 'ar' || prof.preferredLang === 'fr') {
-            setLang(prof.preferredLang);
-          }
-        } catch (err) {
-          setAuthError(
-            err instanceof Error ? err.message : 'Erreur lors du chargement du profil.'
+    api
+      .authStatus()
+      .then((res) => {
+        setAdminSetupRequired(res.adminSetupRequired);
+        setCondoName(res.condoName || 'Résidence Bâtiment 54');
+      })
+      .catch(() => {})
+      .finally(() => setBooting(false));
+  }, []);
+
+  const refreshState = useCallback(async () => {
+    if (!getSessionToken()) return;
+    setLoadingData(true);
+    try {
+      const [state, chatRes, inboxRes] = await Promise.all([
+        api.getState(),
+        api.getChat(),
+        api.getInbox(),
+      ]);
+      setSettings(state.settings);
+      setCondoName(state.settings.name);
+      setSName(state.settings.name);
+      setSAddress(state.settings.address);
+      setSCurrency(state.settings.currency);
+      setSSyndic(state.settings.syndicName);
+      setSBank(state.settings.bankName);
+      setSIban(state.settings.iban);
+      setSDefault(String(state.settings.defaultAmount || 5000));
+
+      setCampaigns(state.campaigns);
+      setExpenses(state.expenses);
+      setAnnouncements(state.announcements);
+      setSummary(state.summary);
+
+      if (state.role === 'admin') {
+        setAdminUsername(state.adminUsername || 'admin54');
+        setEnvOverrideActive(Boolean(state.envOverrideActive));
+        setUnits(state.units || []);
+        setUnitStatuses(state.unitStatuses || []);
+        setPayments(state.payments || []);
+        setAuditLogs(state.auditLogs || []);
+      } else {
+        setMyUnit(state.myUnit || null);
+        setUnitStatuses(state.myStatuses || []);
+        setPayments(state.myPayments || []);
+      }
+
+      setChatMessages(chatRes.messages);
+      setOnlineUsers(chatRes.online);
+      setInboxMessages(inboxRes.messages);
+      setContacts(inboxRes.contacts);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erreur de chargement');
+    } finally {
+      setLoadingData(false);
+    }
+  }, [showToast]);
+
+  // Real-time WebSocket connection (idempotent message handling)
+  useEffect(() => {
+    const token = getSessionToken();
+    if (!user || !token) return;
+    void refreshState();
+
+    const disconnect = createRealtimeSocket(token, {
+      onChatCreated: (msg) => {
+        setChatMessages((prev) =>
+          prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg]
+        );
+      },
+      onChatDeleted: (id) => {
+        setChatMessages((prev) => prev.filter((m) => m.messageId !== id));
+      },
+      onInboxCreated: (msg) => {
+        setInboxMessages((prev) =>
+          prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg]
+        );
+        if (msg.recipientId === user.id) {
+          showToast(
+            lang === 'fr'
+              ? `Nouveau message privé de ${msg.senderName}`
+              : `رسالة خاصة جديدة من ${msg.senderName}`
           );
         }
-      } else {
-        setProfile(null);
-      }
-      setAuthReady(true);
+      },
+      onPresence: (online) => setOnlineUsers(online),
+      onAnnouncement: (ann) => {
+        setAnnouncements((prev) =>
+          prev.some((a) => a.announcementId === ann.announcementId) ? prev : [ann, ...prev]
+        );
+        showToast(
+          lang === 'fr' ? `Nouvelle annonce : ${ann.title}` : `إعلان جديد: ${ann.title}`
+        );
+      },
+      onCondoUpdated: () => {
+        void refreshState();
+      },
     });
-    return unsub;
-  }, []);
 
-  const refreshData = useCallback(async () => {
-    if (!fbUser || !profile) return;
-    setDataLoading(true);
-    setDataError(null);
-    try {
-      if (profile.role === 'syndic') {
-        const res = await loadSyndicData();
-        setSettings(res.settings);
-        setTreasury(res.treasury);
-        setUnits(res.units);
-        setCampaigns(res.campaigns);
-        setUnitStatuses(res.unitStatuses);
-        setPayments(res.payments);
-        setExpenses(res.expenses);
-        setNotifications(res.notifications);
-        setAuditLogs(res.auditLogs);
-        setLotClaims(res.lotClaims);
-      } else {
-        const res = await loadResidentData(fbUser.uid);
-        setSettings(res.settings);
-        setTreasury(res.treasury);
-        setMyUnit(res.myUnit);
-        setCampaigns(res.campaigns);
-        setUnitStatuses(res.myStatuses);
-        setPayments(res.myPayments);
-        setExpenses(res.expenses);
-        setNotifications(res.notifications);
-        setLotClaims(res.myClaims);
-      }
-    } catch {
-      setDataError(
-        lang === 'fr'
-          ? 'Impossible de charger les données. Vérifiez votre connexion.'
-          : 'تعذر تحميل البيانات. تحقق من اتصالك بالإنترنت.'
-      );
-    } finally {
-      setDataLoading(false);
-    }
-  }, [fbUser, profile, lang]);
-
-  useEffect(() => {
-    if (authReady && fbUser && profile) {
-      void refreshData();
-    }
-  }, [authReady, fbUser, profile, refreshData]);
-
-  const handleToggleLang = useCallback(async () => {
-    const next: LangCode = lang === 'fr' ? 'ar' : 'fr';
-    setLang(next);
-    if (fbUser && profile) {
-      try {
-        await updateUserLang(fbUser.uid, next);
-      } catch {
-        // non-blocking preference sync
-      }
-    }
-  }, [lang, fbUser, profile]);
-
-  const handleSignIn = useCallback(async () => {
-    setSigningIn(true);
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'La connexion Google a échoué.'
-      );
-    } finally {
-      setSigningIn(false);
-    }
-  }, []);
-
-  const handleSignOut = useCallback(async () => {
-    await signOut(auth);
-    setProfile(null);
-    setUnits([]);
-    setCampaigns([]);
-    setUnitStatuses([]);
-    setPayments([]);
-    setExpenses([]);
-    setNotifications([]);
-    setAuditLogs([]);
-    setLotClaims([]);
-    setMyUnit(null);
-  }, []);
+    return disconnect;
+  }, [user, refreshState, showToast, lang]);
 
   const activeCampaign = useMemo(
     () => campaigns.find((c) => c.status === 'active') || campaigns[0] || null,
@@ -257,37 +267,62 @@ export default function App() {
   );
 
   const enrichedUnits: EnrichedUnit[] = useMemo(() => {
-    return units.map((unit) => {
-      const found = activeCampaign
-        ? unitStatuses.find(
-            (s) => s.campaignId === activeCampaign.campaignId && s.unitId === unit.unitId
-          )
-        : undefined;
-      const status: UnitStatus = found ?? {
-        statusId: `${activeCampaign?.campaignId || 'none'}_${unit.unitId}`,
-        campaignId: activeCampaign?.campaignId || '',
-        unitId: unit.unitId,
-        lotNumber: unit.lotNumber,
-        ownerUid: unit.ownerUid,
-        amountDue: activeCampaign?.amountPerUnit || 0,
-        amountPaid: 0,
-        status: 'pending',
-        lastPaymentDate: '',
-        reminderCount: 0,
-        lastReminderAt: '',
+    return units.map((u) => {
+      const st = unitStatuses.find(
+        (s) => s.campaignId === activeCampaign?.campaignId && s.unitId === u.unitId
+      );
+      return {
+        unit: {
+          unitId: u.unitId,
+          lotNumber: u.lotNumber,
+          ownerName: u.ownerName,
+          email: u.email,
+          phone: u.phone,
+          building: u.building,
+          floor: u.floor,
+          surfaceM2: u.surfaceM2,
+          ownerUid: '',
+        },
+        status: st
+          ? { ...st, ownerUid: '' }
+          : {
+              statusId: `${activeCampaign?.campaignId || 'x'}_${u.unitId}`,
+              campaignId: activeCampaign?.campaignId || '',
+              unitId: u.unitId,
+              lotNumber: u.lotNumber,
+              ownerUid: '',
+              amountDue: activeCampaign?.amountPerUnit || 0,
+              amountPaid: 0,
+              status: 'pending',
+              lastPaymentDate: '',
+              reminderCount: 0,
+              lastReminderAt: '',
+            },
       };
-      return { unit, status };
     });
   }, [units, unitStatuses, activeCampaign]);
 
-  const unpaidUnits = useMemo(
-    () => enrichedUnits.filter((item) => item.status.status !== 'paid'),
+  const filteredUnits = useMemo(() => {
+    const q = neighborSearch.trim().toLowerCase();
+    return enrichedUnits.filter((item) => {
+      if (neighborFilter !== 'all' && item.status.status !== neighborFilter) return false;
+      if (!q) return true;
+      return (
+        String(item.unit.lotNumber).includes(q.replace('#', '')) ||
+        item.unit.ownerName.toLowerCase().includes(q) ||
+        item.unit.phone.toLowerCase().includes(q)
+      );
+    });
+  }, [enrichedUnits, neighborSearch, neighborFilter]);
+
+  const unpaidLots = useMemo(
+    () => enrichedUnits.filter((i) => i.status.status !== 'paid').map((i) => i.unit.lotNumber),
     [enrichedUnits]
   );
 
-  const pendingClaims = useMemo(
-    () => lotClaims.filter((c) => c.status === 'pending'),
-    [lotClaims]
+  const unreadInboxCount = useMemo(
+    () => (user ? inboxMessages.filter((m) => m.recipientId === user.id && !m.read).length : 0),
+    [inboxMessages, user]
   );
 
   const pendingPaymentsCount = useMemo(
@@ -295,27 +330,36 @@ export default function App() {
     [payments]
   );
 
-  const totalCollectedAll = useMemo(
-    () =>
-      payments
-        .filter((p) => p.status === 'validated')
-        .reduce((sum, p) => sum + p.amount, 0),
-    [payments]
-  );
+  const handleAuthenticated = (token: string, nextUser: PortalUser) => {
+    setSessionToken(token);
+    setAdminSetupRequired(false);
+    setUser(nextUser);
+    setActiveTab('dashboard');
+  };
 
-  const actor = useMemo(
-    () =>
-      fbUser
-        ? {
-            uid: fbUser.uid,
-            email: fbUser.email || '',
-            displayName: fbUser.displayName || profile?.displayName || 'Syndic',
-          }
-        : null,
-    [fbUser, profile]
-  );
+  const handleLogout = () => {
+    setSessionToken(null);
+    setUser(null);
+    setChatMessages([]);
+    setInboxMessages([]);
+    setOnlineUsers([]);
+    setActiveTab('dashboard');
+  };
 
-  if (!authReady) {
+  const openUnitDrawer = (u: PortalUnit) => {
+    setSelectedLot(u);
+    setEditOwner(u.ownerName);
+    setEditPhone(u.phone);
+    setEditEmail(u.email);
+    const st = unitStatuses.find(
+      (s) => s.campaignId === activeCampaign?.campaignId && s.unitId === u.unitId
+    );
+    const rest = st ? Math.max(0, st.amountDue - st.amountPaid) : activeCampaign?.amountPerUnit || 0;
+    setPayAmount(String(rest > 0 ? rest : 5000));
+    setResetPwd('');
+  };
+
+  if (booting) {
     return (
       <div className="min-h-screen bg-[#F4F6F8] flex items-center justify-center">
         <p className="text-sm text-slate-600">{t.loading}</p>
@@ -323,156 +367,162 @@ export default function App() {
     );
   }
 
-  if (!fbUser || !profile) {
+  if (!user) {
     return (
-      <AuthScreen
+      <PortalAuthScreen
         lang={lang}
-        onToggleLang={handleToggleLang}
-        onSignIn={handleSignIn}
-        loading={signingIn}
-        error={authError}
+        condoName={condoName}
+        adminSetupRequired={adminSetupRequired}
+        onToggleLang={() => setLang((prev) => (prev === 'fr' ? 'ar' : 'fr'))}
+        onAuthenticated={handleAuthenticated}
       />
     );
   }
 
-  const navItems: Array<{ id: SyndicTab; label: string; icon: typeof LayoutDashboard; count?: number }> = [
-    { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
-    { id: 'neighbors', label: t.navNeighbors, icon: Users, count: pendingClaims.length || undefined },
-    { id: 'campaigns', label: t.navCampaigns, icon: Megaphone },
-    { id: 'payments', label: t.navPayments, icon: Wallet, count: pendingPaymentsCount || undefined },
-    { id: 'expenses', label: t.navExpenses, icon: Receipt },
-    { id: 'audit', label: t.navAudit, icon: Settings },
-  ];
+  const isAdmin = user.role === 'admin';
 
-  // Syndic first-run setup card when 40 units have not been initialized yet
-  const needsInit = profile.role === 'syndic' && !dataLoading && units.length === 0 && !dataError;
+  const navItems: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard; count?: number }> = isAdmin
+    ? [
+        { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
+        { id: 'neighbors', label: t.navNeighbors, icon: Users },
+        { id: 'campaigns', label: t.navCampaigns, icon: Wallet },
+        { id: 'payments', label: t.navPayments, icon: Wallet, count: pendingPaymentsCount || undefined },
+        { id: 'works', label: lang === 'fr' ? 'Dépenses & Travaux' : 'المصاريف والأشغال', icon: Wrench },
+        { id: 'announcements', label: lang === 'fr' ? 'Annonces' : 'الإعلانات', icon: Megaphone },
+        { id: 'chat', label: lang === 'fr' ? 'Discussion voisins' : 'محادثة الجيران', icon: MessageSquare },
+        { id: 'inbox', label: lang === 'fr' ? 'Boîte de réception' : 'الرسائل', icon: Inbox, count: unreadInboxCount || undefined },
+        { id: 'settings', label: lang === 'fr' ? 'Audit & Réglages' : 'الإعدادات والسجل', icon: Settings },
+      ]
+    : [
+        { id: 'dashboard', label: lang === 'fr' ? 'Mon espace' : 'حسابي', icon: LayoutDashboard },
+        { id: 'works', label: lang === 'fr' ? 'Dépenses & Travaux' : 'المصاريف والأشغال', icon: Wrench },
+        { id: 'announcements', label: lang === 'fr' ? 'Annonces' : 'الإعلانات', icon: Megaphone },
+        { id: 'chat', label: lang === 'fr' ? 'Discussion voisins' : 'محادثة الجيران', icon: MessageSquare },
+        { id: 'inbox', label: lang === 'fr' ? 'Boîte de réception' : 'صندوق الرسائل', icon: Inbox, count: unreadInboxCount || undefined },
+      ];
+
+  const myStatus = !isAdmin && myUnit
+    ? unitStatuses.find((s) => s.campaignId === activeCampaign?.campaignId && s.unitId === myUnit.unitId)
+    : undefined;
+  const myBalance = myStatus ? Math.max(0, myStatus.amountDue - myStatus.amountPaid) : 0;
 
   return (
     <div className="min-h-screen bg-[#F4F6F8] text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
-      {profile.role === 'syndic' && (
-        <aside className="hidden lg:flex w-60 shrink-0 bg-white border-e border-slate-200 flex-col justify-between sticky top-0 h-screen">
-          <div>
-            <div className="h-16 px-5 border-b border-slate-200 flex items-center gap-2.5">
-              <Building2 className="w-5 h-5 text-[#0F766E] shrink-0" />
-              <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap truncate">
-                {t.brand}
-              </span>
-            </div>
-
-            <nav className="p-3 space-y-1">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-teal-50 text-[#0F766E]'
-                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 truncate">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.count !== undefined && (
-                      <span className="text-xs font-semibold tabular-nums text-amber-700">
-                        {item.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-
-          <div className="p-4 border-t border-slate-200 space-y-3">
-            <div className="text-xs">
-              <p className="font-semibold text-slate-900 truncate">{profile.displayName}</p>
-              <p className="text-slate-500 truncate">{t.roleSyndic}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleToggleLang}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-              >
-                <Globe className="w-3.5 h-3.5" />
-                {lang === 'fr' ? 'العربية' : 'FR'}
-              </button>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                aria-label={t.logout}
-                className="inline-flex items-center justify-center px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-lg cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </aside>
-      )}
-
-      {/* Mobile / Resident Header */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header
-          className={`h-14 bg-white border-b border-slate-200 px-4 lg:px-8 flex items-center justify-between gap-4 sticky top-0 z-30 ${
-            profile.role === 'syndic' ? 'lg:hidden' : ''
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            {profile.role === 'syndic' && (
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                aria-label="Menu"
-                className="p-2 -ms-2 text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-            )}
+      <aside className="hidden lg:flex w-64 shrink-0 bg-white border-e border-slate-200 flex-col justify-between sticky top-0 h-screen">
+        <div className="overflow-y-auto clean-scroll">
+          <div className="h-16 px-5 border-b border-slate-200 flex items-center gap-2.5">
             <Building2 className="w-5 h-5 text-[#0F766E] shrink-0" />
-            <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap truncate">
-              {t.brand}
+            <span className="text-base font-bold tracking-tight text-slate-900 truncate">
+              {condoName}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <nav className="p-3 space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+                    active ? 'bg-teal-50 text-[#0F766E]' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.count !== undefined && (
+                    <span className="text-xs font-semibold tabular-nums text-white bg-amber-600 rounded-full px-1.5 py-0.5 leading-none">
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="p-4 border-t border-slate-200 space-y-3 shrink-0">
+          <div className="text-xs">
+            <p className="font-semibold text-slate-900 truncate">{user.name}</p>
+            <p className="text-slate-500">
+              {isAdmin
+                ? lang === 'fr' ? `Administration (${adminUsername})` : `الإدارة (${adminUsername})`
+                : lang === 'fr' ? `Locataire · Lot #${user.lotNumber}` : `ساكن · شقة #${user.lotNumber}`}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleToggleLang}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap cursor-pointer"
+              onClick={() => setLang((p) => (p === 'fr' ? 'ar' : 'fr'))}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
             >
               <Globe className="w-3.5 h-3.5" />
               {lang === 'fr' ? 'العربية' : 'FR'}
             </button>
             <button
               type="button"
-              onClick={handleSignOut}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-lg whitespace-nowrap cursor-pointer"
+              onClick={handleLogout}
+              aria-label={t.logout}
+              className="inline-flex items-center justify-center px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-lg cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t.logout}</span>
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Mobile Header */}
+        <header className="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 sticky top-0 z-30 lg:hidden">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Menu"
+              className="p-2 -ms-2 text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <Building2 className="w-5 h-5 text-[#0F766E] shrink-0" />
+            <span className="text-sm font-bold text-slate-900 truncate">{condoName}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLang((p) => (p === 'fr' ? 'ar' : 'fr'))}
+              className="px-2.5 py-1.5 text-xs font-medium bg-slate-100 rounded-lg cursor-pointer"
+            >
+              {lang === 'fr' ? 'ع' : 'FR'}
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label={t.logout}
+              className="p-2 text-slate-600 hover:text-red-700 rounded-lg cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </header>
 
-        {/* Mobile Drawer for Syndic */}
-        {profile.role === 'syndic' && mobileMenuOpen && (
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
           <div
             className="fixed inset-0 z-50 bg-slate-950/40 lg:hidden"
             onClick={(e) => {
               if (e.target === e.currentTarget) setMobileMenuOpen(false);
             }}
           >
-            <div className="w-64 h-full bg-white border-e border-slate-200 flex flex-col justify-between p-4">
+            <div className="w-72 h-full bg-white border-e border-slate-200 flex flex-col justify-between p-4">
               <div>
-                <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-200">
-                  <span className="font-bold text-slate-900">{t.brand}</span>
+                <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
+                  <span className="font-bold text-slate-900 truncate">{condoName}</span>
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
@@ -493,9 +543,7 @@ export default function App() {
                           setMobileMenuOpen(false);
                         }}
                         className={`w-full flex items-center justify-between px-3 py-2.5 text-sm font-medium rounded-lg cursor-pointer ${
-                          activeTab === item.id
-                            ? 'bg-teal-50 text-[#0F766E]'
-                            : 'text-slate-700 hover:bg-slate-50'
+                          activeTab === item.id ? 'bg-teal-50 text-[#0F766E]' : 'text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <span className="flex items-center gap-2.5">
@@ -503,7 +551,7 @@ export default function App() {
                           {item.label}
                         </span>
                         {item.count !== undefined && (
-                          <span className="text-xs font-semibold tabular-nums text-amber-700">
+                          <span className="text-xs font-semibold text-white bg-amber-600 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
                             {item.count}
                           </span>
                         )}
@@ -512,7 +560,7 @@ export default function App() {
                   })}
                 </nav>
               </div>
-              <p className="text-xs text-slate-500 truncate">{profile.email}</p>
+              <p className="text-xs text-slate-500 truncate">{user.name}</p>
             </div>
           </div>
         )}
@@ -524,348 +572,736 @@ export default function App() {
           </div>
         )}
 
-        {/* Main Workspace */}
         <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
-          {dataError && (
-            <div className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 flex items-center justify-between gap-4">
-              <span>{dataError}</span>
-              <button
-                type="button"
-                onClick={refreshData}
-                className="text-xs font-semibold underline cursor-pointer shrink-0"
-              >
-                {lang === 'fr' ? 'Réessayer' : 'إعادة المحاولة'}
-              </button>
-            </div>
-          )}
-
-          {dataLoading ? (
-            <div className="space-y-4">
-              <div className="h-8 w-56 bg-slate-200/70 rounded-lg animate-pulse" />
-              <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                {[1, 2, 3, 4].map((n) => (
-                  <div key={n} className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
-                ))}
-              </div>
-              <div className="h-72 bg-white border border-slate-200 rounded-xl animate-pulse" />
-            </div>
-          ) : profile.role === 'syndic' ? (
-            needsInit ? (
-              <div className="max-w-xl mx-auto mt-10 bg-white border border-slate-200 rounded-2xl p-8 text-center">
-                <div className="w-12 h-12 rounded-xl bg-teal-50 text-[#0F766E] flex items-center justify-center mx-auto mb-4">
-                  <ClipboardList className="w-6 h-6" />
-                </div>
-                <h1 className="text-xl font-bold text-slate-900 mb-2">{t.setupTitle}</h1>
-                <p className="text-sm text-slate-600 leading-relaxed mb-6">{t.setupBody}</p>
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    disabled={initializing}
-                    onClick={async () => {
-                      if (!actor) return;
-                      setInitializing(true);
-                      try {
-                        await initializeCondo(actor, true);
-                        await refreshData();
-                        showToast(lang === 'fr' ? '40 lots initialisés avec données de démo.' : 'تمت التهيئة ببيانات تجريبية.');
-                      } finally {
-                        setInitializing(false);
-                      }
-                    }}
-                    className="w-full sm:w-auto px-5 py-2.5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-60 rounded-lg cursor-pointer"
-                  >
-                    {initializing ? t.setupWorking : t.setupDemoBtn}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={initializing}
-                    onClick={async () => {
-                      if (!actor) return;
-                      setInitializing(true);
-                      try {
-                        await initializeCondo(actor, false);
-                        await refreshData();
-                        showToast(lang === 'fr' ? '40 lots vierges créés.' : 'تم إنشاء 40 شقة فارغة.');
-                      } finally {
-                        setInitializing(false);
-                      }
-                    }}
-                    className="w-full sm:w-auto px-5 py-2.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 rounded-lg cursor-pointer"
-                  >
-                    {t.setupBlankBtn}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                {activeTab === 'dashboard' && (
-                  <SyndicDashboard
-                    settings={settings}
-                    campaign={activeCampaign}
-                    enrichedUnits={enrichedUnits}
-                    payments={payments}
-                    expenses={expenses}
-                    pendingClaims={pendingClaims}
-                    lang={lang}
-                    onSelectUnit={(u) => setSelectedUnit(u)}
-                    onOpenExpenseModal={() => {
-                      setEditingExpense(null);
-                      setExpenseModalOpen(true);
-                    }}
-                    onOpenCampaignModal={() => setCampaignModalOpen(true)}
-                    onOpenBulkReminder={() => setBulkReminderOpen(true)}
-                    onNavigate={(tab) => setActiveTab(tab)}
-                  />
-                )}
-
-                {activeTab === 'neighbors' && (
-                  <NeighborsView
-                    settings={settings}
-                    campaign={activeCampaign}
-                    enrichedUnits={enrichedUnits}
-                    lotClaims={lotClaims}
-                    lang={lang}
-                    onSelectUnit={(u) => setSelectedUnit(u)}
-                    onOpenBulkReminder={() => setBulkReminderOpen(true)}
-                    onReviewClaim={async (claim, approve) => {
-                      if (!actor) return;
-                      await reviewLotClaim(actor, claim, approve);
-                      await refreshData();
-                      showToast(
-                        approve
-                          ? lang === 'fr' ? `Lot #${claim.requestedLotNumber} associé.` : 'تم اعتماد الطلب.'
-                          : lang === 'fr' ? 'Demande refusée.' : 'تم رفض الطلب.'
-                      );
-                    }}
-                  />
-                )}
-
-                {activeTab === 'campaigns' && (
-                  <CampaignsView
-                    settings={settings}
-                    campaigns={campaigns}
-                    unitStatuses={unitStatuses}
-                    lang={lang}
-                    onCreate={() => setCampaignModalOpen(true)}
-                    onSetStatus={async (id, st) => {
-                      if (!actor) return;
-                      await setCampaignStatus(actor, id, st, campaigns);
-                      await refreshData();
-                      showToast(lang === 'fr' ? 'Campagne mise à jour.' : 'تم تحديث الحملة.');
-                    }}
-                  />
-                )}
-
-                {activeTab === 'payments' && (
-                  <PaymentsView
-                    settings={settings}
-                    campaigns={campaigns}
-                    payments={payments}
-                    lang={lang}
-                    onValidate={async (p) => {
-                      if (!actor) return;
-                      const camp = campaigns.find((c) => c.campaignId === p.campaignId);
-                      const st = unitStatuses.find(
-                        (s) => s.campaignId === p.campaignId && s.unitId === p.unitId
-                      );
-                      if (!camp || !st) return;
-                      await validateResidentPayment(actor, p, camp, st);
-                      await refreshData();
-                      showToast(lang === 'fr' ? `Paiement lot #${p.lotNumber} validé.` : 'تم تأكيد الدفعة.');
-                    }}
-                    onReject={async (p) => {
-                      if (!actor) return;
-                      await rejectResidentPayment(actor, p, 'Justificatif non conforme.');
-                      await refreshData();
-                      showToast(lang === 'fr' ? 'Déclaration refusée.' : 'تم رفض التصريح.');
-                    }}
-                  />
-                )}
-
-                {activeTab === 'expenses' && (
-                  <ExpensesView
-                    settings={settings}
-                    expenses={expenses}
-                    totalCollected={totalCollectedAll}
-                    lang={lang}
-                    canManage
-                    onAdd={() => {
-                      setEditingExpense(null);
-                      setExpenseModalOpen(true);
-                    }}
-                    onEdit={(exp) => {
-                      setEditingExpense(exp);
-                      setExpenseModalOpen(true);
-                    }}
-                    onDelete={async (exp) => {
-                      if (!actor) return;
-                      await removeExpense(actor, exp);
-                      await refreshData();
-                      showToast(lang === 'fr' ? 'Dépense supprimée.' : 'تم حذف المصروف.');
-                    }}
-                  />
-                )}
-
-                {activeTab === 'audit' && (
-                  <AuditSettingsView
-                    settings={settings}
-                    auditLogs={auditLogs}
-                    lang={lang}
-                    onSaveSettings={async (patch) => {
-                      if (!actor) return;
-                      await saveSettings(actor, patch);
-                      await refreshData();
-                      showToast(lang === 'fr' ? 'Paramètres sauvegardés.' : 'تم حفظ الإعدادات.');
-                    }}
-                  />
-                )}
-              </>
-            )
+          {loadingData && units.length === 0 && !myUnit ? (
+            <div className="text-sm text-slate-500 py-12 text-center">{t.loading}</div>
           ) : (
-            <ResidentPortal
-              profile={profile}
-              settings={settings}
-              treasury={treasury}
-              myUnit={myUnit}
-              campaigns={campaigns}
-              myStatuses={unitStatuses}
-              myPayments={payments}
-              expenses={expenses}
-              notifications={notifications}
-              myClaims={lotClaims}
-              lang={lang}
-              onSubmitClaim={async (lotNumber, phone, note) => {
-                await submitLotClaim(
-                  {
-                    uid: fbUser.uid,
-                    email: fbUser.email || '',
-                    displayName: profile.displayName,
-                  },
-                  lotNumber,
-                  phone,
-                  note
-                );
-                await refreshData();
-                showToast(
-                  lang === 'fr' ? 'Demande envoyée au syndic.' : 'تم إرسال الطلب إلى المسير.'
-                );
-              }}
-              onDeclarePayment={async (unit, campaignId, payload) => {
-                await declareResidentPayment(
-                  { uid: fbUser.uid, displayName: profile.displayName },
-                  unit,
-                  campaignId,
-                  payload
-                );
-                await refreshData();
-                showToast(
-                  lang === 'fr' ? 'Paiement déclaré, en attente de validation.' : 'تم إرسال التصريح للمراجعة.'
-                );
-              }}
-              onMarkNotifRead={async (id) => {
-                await markNotificationRead(id);
-                await refreshData();
-              }}
-            />
+            <>
+              {/* DASHBOARD */}
+              {activeTab === 'dashboard' && isAdmin && (
+                <div className="space-y-6">
+                  <div className="flex flex-wrap items-end justify-between gap-4">
+                    <div>
+                      <p className="text-xs text-slate-500 mb-1">
+                        {activeCampaign ? `${activeCampaign.title} · ${formatDate(activeCampaign.dueDate, lang)}` : condoName}
+                      </p>
+                      <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{t.navDashboard}</h1>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBulkReminderOpen(true)}
+                        className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                      >
+                        {t.sendBulkReminder}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCampaignModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {t.createCampaign}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500 mb-1">{t.kpiCollected}</p>
+                      <p className="text-2xl font-bold text-slate-900 tabular-nums">
+                        {formatMoney(summary.totalCollected, currency, lang)}
+                      </p>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500 mb-1">{t.kpiPaidUnits}</p>
+                      <p className="text-2xl font-bold text-slate-900 tabular-nums">
+                        {summary.paidCount} <span className="text-base text-slate-400">/ 40</span>
+                      </p>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500 mb-1">{lang === 'fr' ? 'Travaux accomplis' : 'الأشغال المنجزة'}</p>
+                      <p className="text-2xl font-bold text-red-700 tabular-nums">
+                        {formatMoney(summary.totalSpent, currency, lang)}
+                      </p>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500 mb-1">{t.kpiNetBalance}</p>
+                      <p className={`text-2xl font-bold tabular-nums ${summary.netBalance >= 0 ? 'text-[#0F766E]' : 'text-red-700'}`}>
+                        {formatMoney(summary.netBalance, currency, lang)}
+                      </p>
+                      <p className="text-[11px] text-amber-700 mt-1 tabular-nums">
+                        {lang === 'fr' ? 'Budget futur prévu' : 'ميزانية مستقبلية'}: {formatMoney(summary.totalPlanned, currency, lang)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 40 Neighbor Grid */}
+                  <section className="bg-white border border-slate-200 rounded-xl p-5 lg:p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                      <h2 className="text-base font-semibold text-slate-900">{t.gridTitle}</h2>
+                      <div className="flex flex-wrap items-center gap-3 text-xs">
+                        <UnitStatusIndicator status="paid" lang={lang} />
+                        <UnitStatusIndicator status="partial" lang={lang} />
+                        <UnitStatusIndicator status="pending" lang={lang} />
+                        <UnitStatusIndicator status="overdue" lang={lang} />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-8 gap-2.5">
+                      {enrichedUnits.map((item) => (
+                        <button
+                          key={item.unit.unitId}
+                          type="button"
+                          onClick={() => openUnitDrawer(units.find((u) => u.lotNumber === item.unit.lotNumber)!)}
+                          className={`border rounded-lg p-2.5 text-start transition-colors cursor-pointer min-h-[76px] flex flex-col justify-between ${unitTileClasses(
+                            item.status.status
+                          )}`}
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-mono font-semibold tabular-nums">#{item.unit.lotNumber}</span>
+                            <span className="text-[11px] opacity-70">{item.unit.building.replace('Bloc ', '')}</span>
+                          </div>
+                          <p className="text-xs font-medium truncate w-full my-0.5">{item.unit.ownerName}</p>
+                          <span className="text-[11px] font-semibold tabular-nums">
+                            {formatMoney(item.status.amountPaid, currency, lang)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* TENANT DASHBOARD */}
+              {activeTab === 'dashboard' && !isAdmin && (
+                <div className="space-y-6">
+                  <div>
+                    <p className="text-xs text-slate-500 mb-1">
+                      {condoName} · {t.lotPrefix} #{user.lotNumber}
+                    </p>
+                    <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+                      {lang === 'fr' ? 'Mon espace locataire' : 'فضاء الساكن'}
+                    </h1>
+                  </div>
+
+                  {/* Personal Lot Status */}
+                  <section className="bg-white border border-slate-200 rounded-xl p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-4 border-b border-slate-100">
+                      <div>
+                        <h2 className="text-base font-semibold text-slate-900">
+                          {t.lotPrefix} #{user.lotNumber} — {myUnit?.ownerName || user.name}
+                        </h2>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {myUnit?.building} · {myUnit?.floor}
+                          {activeCampaign ? ` · ${activeCampaign.title}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <UnitStatusIndicator status={myStatus?.status || 'pending'} lang={lang} />
+                        {activeCampaign && (
+                          <button
+                            type="button"
+                            onClick={() => setDeclareOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            {t.declarePayment}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div>
+                        <p className="text-xs text-slate-500 mb-1">{t.amountDue}</p>
+                        <p className="text-lg font-bold tabular-nums">{formatMoney(myStatus?.amountDue || 0, currency, lang)}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500 mb-1">{t.amountPaid}</p>
+                        <p className="text-lg font-bold text-emerald-700 tabular-nums">{formatMoney(myStatus?.amountPaid || 0, currency, lang)}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500 mb-1">{t.balance}</p>
+                        <p className="text-lg font-bold tabular-nums">{formatMoney(myBalance, currency, lang)}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500 mb-1">{lang === 'fr' ? 'Futurs travaux prévus' : 'أشغال مستقبلية'}</p>
+                        <p className="text-lg font-bold text-amber-700 tabular-nums">{formatMoney(summary.totalPlanned, currency, lang)}</p>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Building Treasury */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500 mb-1">{t.kpiCollected}</p>
+                      <p className="text-xl font-bold tabular-nums">{formatMoney(summary.totalCollected, currency, lang)}</p>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500 mb-1">{lang === 'fr' ? 'Travaux accomplis' : 'الأشغال المنجزة'}</p>
+                      <p className="text-xl font-bold text-red-700 tabular-nums">{formatMoney(summary.totalSpent, currency, lang)}</p>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500 mb-1">{t.kpiNetBalance}</p>
+                      <p className="text-xl font-bold text-[#0F766E] tabular-nums">{formatMoney(summary.netBalance, currency, lang)}</p>
+                    </div>
+                  </div>
+
+                  {/* Quick Pinned Announcements */}
+                  <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        {lang === 'fr' ? 'Dernières annonces aux habitants' : 'آخر الإعلانات للسكان'}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('announcements')}
+                        className="text-xs font-medium text-[#0F766E] hover:underline cursor-pointer"
+                      >
+                        {lang === 'fr' ? 'Tout voir' : 'عرض الكل'}
+                      </button>
+                    </div>
+                    {announcements.slice(0, 2).map((a) => (
+                      <div key={a.announcementId} className="pt-3 border-t border-slate-100">
+                        <p className="text-sm font-semibold text-slate-900">{a.title}</p>
+                        <p className="text-xs text-slate-600 mt-1 line-clamp-2">{a.content}</p>
+                      </div>
+                    ))}
+                  </section>
+
+                  {/* My Receipts */}
+                  <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200">
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        {lang === 'fr' ? 'Mes paiements & reçus PDF' : 'مدفوعاتي والوصولات'}
+                      </h2>
+                    </div>
+                    {payments.length === 0 ? (
+                      <p className="py-8 text-center text-sm text-slate-500">{t.noData}</p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {payments.map((p) => (
+                          <div key={p.paymentId} className="px-5 py-3 flex items-center justify-between gap-3">
+                            <div>
+                              <p className="text-sm font-semibold tabular-nums">{formatMoney(p.amount, currency, lang)}</p>
+                              <p className="text-xs text-slate-500 flex items-center gap-2">
+                                <span>{formatDate(p.paymentDate, lang)}</span>
+                                <PaymentStatusIndicator status={p.status} lang={lang} />
+                              </p>
+                            </div>
+                            {p.status === 'validated' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadReceiptPdf(
+                                    { ...p, payerUid: '', createdBy: '', validatedBy: '' },
+                                    settings ? { ...settings, initialized: true } : null,
+                                    activeCampaign?.title || '',
+                                    lang
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                PDF
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* 40 NEIGHBORS (ADMIN) */}
+              {activeTab === 'neighbors' && isAdmin && (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-end justify-between gap-4">
+                    <h1 className="text-2xl font-bold text-slate-900">{t.gridTitle}</h1>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => exportNeighborsExcel(filteredUnits, activeCampaign ? { ...activeCampaign, createdBy: '' } : null)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Excel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportNeighborsPdf(filteredUnits, settings ? { ...settings, initialized: true } : null, activeCampaign ? { ...activeCampaign, createdBy: '' } : null)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" /> PDF
+                      </button>
+                    </div>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap gap-3">
+                    <input
+                      value={neighborSearch}
+                      onChange={(e) => setNeighborSearch(e.target.value)}
+                      placeholder={t.searchNeighbors}
+                      className="flex-1 min-w-[200px] px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                    />
+                    <select
+                      value={neighborFilter}
+                      onChange={(e) => setNeighborFilter(e.target.value as typeof neighborFilter)}
+                      className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="all">{t.filterAll}</option>
+                      <option value="paid">Payé</option>
+                      <option value="partial">Partiel</option>
+                      <option value="pending">En attente</option>
+                      <option value="overdue">En retard</option>
+                    </select>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                          <th className="py-3 px-4 text-start">#</th>
+                          <th className="py-3 px-4 text-start">Voisin</th>
+                          <th className="py-3 px-4 text-start">Téléphone</th>
+                          <th className="py-3 px-4 text-start">Statut</th>
+                          <th className="py-3 px-4 text-end">Versé</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredUnits.map((item) => (
+                          <tr
+                            key={item.unit.unitId}
+                            onClick={() => openUnitDrawer(units.find((u) => u.lotNumber === item.unit.lotNumber)!)}
+                            className="hover:bg-slate-50 cursor-pointer"
+                          >
+                            <td className="py-3 px-4 font-mono font-semibold tabular-nums">#{item.unit.lotNumber}</td>
+                            <td className="py-3 px-4 font-medium">{item.unit.ownerName}</td>
+                            <td className="py-3 px-4 text-xs text-slate-600 tabular-nums">{item.unit.phone || '—'}</td>
+                            <td className="py-3 px-4"><UnitStatusIndicator status={item.status.status} lang={lang} /></td>
+                            <td className="py-3 px-4 text-end font-semibold tabular-nums">{formatMoney(item.status.amountPaid, currency, lang)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* CAMPAIGNS (ADMIN) */}
+              {activeTab === 'campaigns' && isAdmin && (
+                <div className="space-y-5">
+                  <div className="flex items-end justify-between">
+                    <h1 className="text-2xl font-bold text-slate-900">{t.navCampaigns}</h1>
+                    <button
+                      type="button"
+                      onClick={() => setCampaignModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] rounded-lg cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" /> {t.createCampaign}
+                    </button>
+                  </div>
+                  <div className="grid md:grid-cols-2 gap-4">
+                    {campaigns.map((c) => (
+                      <div key={c.campaignId} className="bg-white border border-slate-200 rounded-xl p-5">
+                        <p className="text-xs font-semibold text-emerald-700 mb-1">{c.status}</p>
+                        <h3 className="text-base font-semibold text-slate-900">{c.title}</h3>
+                        <p className="text-xs text-slate-600 mt-1">{c.description}</p>
+                        <p className="text-sm font-bold mt-3 tabular-nums">
+                          {formatMoney(c.amountPerUnit, currency, lang)} / lot · {formatDate(c.dueDate, lang)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* PAYMENTS (ADMIN) */}
+              {activeTab === 'payments' && isAdmin && (
+                <div className="space-y-5">
+                  <h1 className="text-2xl font-bold text-slate-900">{t.navPayments}</h1>
+                  <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                          <th className="py-3 px-4 text-start">#</th>
+                          <th className="py-3 px-4 text-start">Voisin</th>
+                          <th className="py-3 px-4 text-start">Date</th>
+                          <th className="py-3 px-4 text-start">Statut</th>
+                          <th className="py-3 px-4 text-end">Montant</th>
+                          <th className="py-3 px-4 text-end">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {payments.map((p) => (
+                          <tr key={p.paymentId} className="hover:bg-slate-50">
+                            <td className="py-3 px-4 font-mono font-semibold tabular-nums">#{p.lotNumber}</td>
+                            <td className="py-3 px-4">{p.payerName}</td>
+                            <td className="py-3 px-4 text-xs tabular-nums">{formatDate(p.paymentDate, lang)}</td>
+                            <td className="py-3 px-4"><PaymentStatusIndicator status={p.status} lang={lang} /></td>
+                            <td className="py-3 px-4 text-end font-semibold tabular-nums">{formatMoney(p.amount, currency, lang)}</td>
+                            <td className="py-3 px-4 text-end whitespace-nowrap space-x-1">
+                              {p.status === 'pending_validation' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.reviewPayment(p.paymentId, true);
+                                      await refreshState();
+                                      showToast('Paiement validé.');
+                                    }}
+                                    className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 rounded cursor-pointer"
+                                  >
+                                    Valider
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.reviewPayment(p.paymentId, false);
+                                      await refreshState();
+                                      showToast('Déclaration refusée.');
+                                    }}
+                                    className="px-2.5 py-1 text-xs font-medium text-red-700 bg-red-50 rounded cursor-pointer"
+                                  >
+                                    Refuser
+                                  </button>
+                                </>
+                              )}
+                              {p.status === 'validated' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    downloadReceiptPdf(
+                                      { ...p, payerUid: '', createdBy: '', validatedBy: '' },
+                                      settings ? { ...settings, initialized: true } : null,
+                                      activeCampaign?.title || '',
+                                      lang
+                                    )
+                                  }
+                                  className="px-2.5 py-1 text-xs font-medium bg-slate-100 rounded cursor-pointer"
+                                >
+                                  Reçu PDF
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* WORKS & EXPENSES (ADMIN + TENANT) */}
+              {activeTab === 'works' && (
+                <WorksAndExpensesView
+                  expenses={expenses}
+                  totalCollected={summary.totalCollected}
+                  currency={currency}
+                  lang={lang}
+                  canManage={isAdmin}
+                  onCreate={async (payload) => {
+                    await api.createExpense(payload);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Enregistré.' : 'تم الحفظ.');
+                  }}
+                  onUpdate={async (id, patch) => {
+                    await api.updateExpense(id, patch);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Mis à jour.' : 'تم التحديث.');
+                  }}
+                  onDelete={async (id) => {
+                    await api.deleteExpense(id);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Supprimé.' : 'تم الحذف.');
+                  }}
+                />
+              )}
+
+              {/* ANNOUNCEMENTS (ADMIN + TENANT) */}
+              {activeTab === 'announcements' && (
+                <AnnouncementsView
+                  announcements={announcements}
+                  lang={lang}
+                  canManage={isAdmin}
+                  onCreate={async (payload) => {
+                    await api.createAnnouncement(payload);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Annonce publiée.' : 'تم نشر الإعلان.');
+                  }}
+                  onTogglePin={async (ann) => {
+                    await api.updateAnnouncement(ann.announcementId, { pinned: !ann.pinned });
+                    await refreshState();
+                  }}
+                  onDelete={async (id) => {
+                    await api.deleteAnnouncement(id);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Annonce supprimée.' : 'تم حذف الإعلان.');
+                  }}
+                />
+              )}
+
+              {/* REAL-TIME GROUP CHAT & PRIVATE INBOX */}
+              {(activeTab === 'chat' || activeTab === 'inbox') && (
+                <ChatAndInboxView
+                  currentUser={user}
+                  lang={lang}
+                  mode={activeTab}
+                  chatMessages={chatMessages}
+                  inboxMessages={inboxMessages}
+                  contacts={contacts}
+                  onlineUsers={onlineUsers}
+                  onChatSent={(msg) =>
+                    setChatMessages((prev) =>
+                      prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg]
+                    )
+                  }
+                  onChatDeleted={(id) =>
+                    setChatMessages((prev) => prev.filter((m) => m.messageId !== id))
+                  }
+                  onInboxSent={(msg) =>
+                    setInboxMessages((prev) =>
+                      prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg]
+                    )
+                  }
+                  onInboxMarkedRead={(partnerId) =>
+                    setInboxMessages((prev) =>
+                      prev.map((m) =>
+                        m.senderId === partnerId && m.recipientId === user.id
+                          ? { ...m, read: true }
+                          : m
+                      )
+                    )
+                  }
+                />
+              )}
+
+              {/* ADMIN SETTINGS, CREDENTIALS & AUDIT */}
+              {activeTab === 'settings' && isAdmin && (
+                <div className="space-y-6">
+                  <h1 className="text-2xl font-bold text-slate-900">{t.navAudit}</h1>
+
+                  <AdminCredentialsCard
+                    currentUsername={adminUsername}
+                    envOverrideActive={envOverrideActive}
+                    lang={lang}
+                    onUpdated={(nextU) => {
+                      setAdminUsername(nextU);
+                      showToast(lang === 'fr' ? 'Identifiants mis à jour.' : 'تم التحديث.');
+                    }}
+                  />
+
+                  <section className="bg-white border border-slate-200 rounded-xl p-6">
+                    <h2 className="text-base font-semibold text-slate-900 mb-4">{t.settingsTitle}</h2>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        await api.updateSettings({
+                          name: sName,
+                          address: sAddress,
+                          currency: sCurrency,
+                          syndicName: sSyndic,
+                          bankName: sBank,
+                          iban: sIban,
+                          defaultAmount: Number(sDefault) || 5000,
+                        });
+                        await refreshState();
+                        showToast(lang === 'fr' ? 'Paramètres sauvegardés.' : 'تم الحفظ.');
+                      }}
+                      className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
+                    >
+                      <label className="block text-xs font-medium text-slate-700">
+                        {t.condoName}
+                        <input value={sName} onChange={(e) => setSName(e.target.value)} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                      </label>
+                      <label className="block text-xs font-medium text-slate-700">
+                        {t.condoAddress}
+                        <input value={sAddress} onChange={(e) => setSAddress(e.target.value)} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                      </label>
+                      <label className="block text-xs font-medium text-slate-700">
+                        {t.currency}
+                        <select value={sCurrency} onChange={(e) => setSCurrency(e.target.value as CurrencyCode)} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+                          {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </label>
+                      <label className="block text-xs font-medium text-slate-700">
+                        {t.syndicName}
+                        <input value={sSyndic} onChange={(e) => setSSyndic(e.target.value)} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                      </label>
+                      <label className="block text-xs font-medium text-slate-700">
+                        {t.bankName}
+                        <input value={sBank} onChange={(e) => setSBank(e.target.value)} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                      </label>
+                      <label className="block text-xs font-medium text-slate-700">
+                        {t.ibanLabel}
+                        <input value={sIban} onChange={(e) => setSIban(e.target.value)} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono" />
+                      </label>
+                      <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
+                        <button type="submit" className="px-4 py-2 text-sm font-semibold text-white bg-[#0F766E] rounded-lg cursor-pointer">
+                          {t.saveSettings}
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  <section className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                    <div className="px-6 py-4 border-b border-slate-200">
+                      <h2 className="text-base font-semibold text-slate-900">{t.auditTitle}</h2>
+                    </div>
+                    <table className="w-full text-xs">
+                      <tbody className="divide-y divide-slate-100">
+                        {auditLogs.slice(0, 60).map((log) => (
+                          <tr key={log.logId}>
+                            <td className="py-2.5 px-4 font-mono text-slate-500 whitespace-nowrap tabular-nums">
+                              {new Date(log.createdAt).toLocaleString('fr-FR')}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-900">{log.summary}</td>
+                            <td className="py-2.5 px-4 text-slate-500 whitespace-nowrap">{log.actor}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </section>
+                </div>
+              )}
+            </>
           )}
         </main>
       </div>
 
-      {/* Modals */}
-      {selectedUnit && profile.role === 'syndic' && (
-        <UnitDrawer
-          enriched={selectedUnit}
-          payments={payments}
-          campaign={activeCampaign}
-          settings={settings}
-          lang={lang}
-          onClose={() => setSelectedUnit(null)}
-          onSaveUnit={async (patch) => {
-            if (!actor) return;
-            await updateUnitInfo(actor, selectedUnit.unit, patch);
-            await refreshData();
-            showToast(lang === 'fr' ? `Fiche Lot #${selectedUnit.unit.lotNumber} mise à jour.` : 'تم تحديث بيانات الشقة.');
+      {/* Unit Drawer (Admin edit, deposit, reset tenant password) */}
+      {selectedLot && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/45 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedLot(null);
           }}
-          onRecordPayment={async (payload) => {
-            if (!actor || !activeCampaign) return;
-            const created = await recordSyndicPayment(actor, {
-              campaign: activeCampaign,
-              unit: selectedUnit.unit,
-              currentStatus: selectedUnit.status,
-              ...payload,
-            });
-            await refreshData();
-            showToast(
-              lang === 'fr'
-                ? `Dépôt validé · Reçu ${created.receiptNumber}`
-                : `تم تأكيد الدفعة · ${created.receiptNumber}`
-            );
-          }}
-          onSendReminder={async (message) => {
-            if (!actor) return;
-            await sendReminders(
-              actor,
-              [selectedUnit],
-              `Rappel cotisation Lot #${selectedUnit.unit.lotNumber}`,
-              message
-            );
-            await refreshData();
-            showToast(lang === 'fr' ? 'Rappel envoyé.' : 'تم إرسال التذكير.');
-          }}
-        />
+        >
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold">Lot #{selectedLot.lotNumber} — {selectedLot.ownerName}</h3>
+              <button type="button" onClick={() => setSelectedLot(null)} className="p-1 text-slate-500 cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await api.updateUnit(selectedLot.lotNumber, { ownerName: editOwner, phone: editPhone, email: editEmail });
+                await refreshState();
+                setSelectedLot(null);
+                showToast(`Lot #${selectedLot.lotNumber} mis à jour.`);
+              }}
+              className="space-y-3 border-b border-slate-100 pb-4"
+            >
+              <p className="text-xs font-semibold text-slate-700">Fiche voisin</p>
+              <input value={editOwner} onChange={(e) => setEditOwner(e.target.value)} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" placeholder="Nom" />
+              <div className="grid grid-cols-2 gap-2">
+                <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums" placeholder="Téléphone" />
+                <input value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className="px-3 py-2 text-sm border border-slate-300 rounded-lg" placeholder="Email" />
+              </div>
+              <button type="submit" className="px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg cursor-pointer">Enregistrer la fiche</button>
+            </form>
+
+            {activeCampaign && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await api.createPayment({
+                    lotNumber: selectedLot.lotNumber,
+                    campaignId: activeCampaign.campaignId,
+                    amount: Number(payAmount),
+                    paymentDate: new Date().toISOString().slice(0, 10),
+                    method: payMethod,
+                    reference: '',
+                    notes: 'Dépôt enregistré par l’administration.',
+                  });
+                  await refreshState();
+                  setSelectedLot(null);
+                  showToast(`Dépôt validé pour Lot #${selectedLot.lotNumber}.`);
+                }}
+                className="space-y-3 border-b border-slate-100 pb-4"
+              >
+                <p className="text-xs font-semibold text-slate-700">Enregistrer un dépôt</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" min={1} required value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums" />
+                  <select value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)} className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+                    <option value="cash">Espèces</option>
+                    <option value="transfer">Virement</option>
+                    <option value="check">Chèque</option>
+                  </select>
+                </div>
+                <button type="submit" className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F766E] rounded-lg cursor-pointer">Valider le dépôt</button>
+              </form>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await api.resetTenantPassword(selectedLot.lotNumber, resetPwd);
+                setResetPwd('');
+                showToast(
+                  resetPwd
+                    ? `Nouveau mot de passe locataire défini pour Lot #${selectedLot.lotNumber}.`
+                    : `Accès locataire réinitialisé pour Lot #${selectedLot.lotNumber}.`
+                );
+              }}
+              className="space-y-2"
+            >
+              <p className="text-xs font-semibold text-slate-700">Mot de passe session locataire</p>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={resetPwd}
+                  onChange={(e) => setResetPwd(e.target.value)}
+                  placeholder="Nouveau mot de passe (vide = réinitialiser)"
+                  className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+                <button type="submit" className="px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
+                  Appliquer
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
-      {expenseModalOpen && profile.role === 'syndic' && (
-        <ExpenseModal
-          initial={editingExpense}
-          currency={settings?.currency || 'DA'}
-          lang={lang}
-          onClose={() => {
-            setExpenseModalOpen(false);
-            setEditingExpense(null);
-          }}
-          onSubmit={async (payload) => {
-            if (!actor) return;
-            await saveExpense(actor, payload, Boolean(editingExpense));
-            await refreshData();
-            showToast(
-              editingExpense
-                ? lang === 'fr' ? 'Dépense modifiée.' : 'تم تعديل المصروف.'
-                : lang === 'fr' ? 'Dépense consignée.' : 'تم تسجيل المصروف.'
-            );
-          }}
-        />
-      )}
-
-      {campaignModalOpen && profile.role === 'syndic' && (
+      {campaignModalOpen && isAdmin && (
         <CampaignModal
           defaultAmount={settings?.defaultAmount || 5000}
-          currency={settings?.currency || 'DA'}
+          currency={currency}
           lang={lang}
           onClose={() => setCampaignModalOpen(false)}
           onSubmit={async (payload) => {
-            if (!actor) return;
-            await createCampaign(actor, payload, units, campaigns);
-            await refreshData();
-            showToast(lang === 'fr' ? 'Appel de fonds créé.' : 'تم إنشاء طلب المساهمة.');
+            await api.createCampaign(payload);
+            await refreshState();
+            showToast('Appel de fonds créé.');
           }}
         />
       )}
 
-      {bulkReminderOpen && profile.role === 'syndic' && (
+      {bulkReminderOpen && isAdmin && (
         <BulkReminderModal
-          count={unpaidUnits.length}
+          count={unpaidLots.length}
           lang={lang}
           onClose={() => setBulkReminderOpen(false)}
           onSubmit={async (title, message) => {
-            if (!actor) return;
-            await sendReminders(actor, unpaidUnits, title, message);
-            await refreshData();
-            showToast(
-              lang === 'fr'
-                ? `${unpaidUnits.length} rappel(s) enregistré(s).`
-                : `تم إرسال ${unpaidUnits.length} تذكير.`
-            );
+            await api.sendReminders(unpaidLots, title, message);
+            await refreshState();
+            showToast(`Rappel envoyé dans la boîte de réception de ${unpaidLots.length} voisin(s).`);
+          }}
+        />
+      )}
+
+      {declareOpen && !isAdmin && activeCampaign && (
+        <DeclarePaymentModal
+          defaultAmount={myBalance > 0 ? myBalance : activeCampaign.amountPerUnit}
+          currency={currency}
+          lang={lang}
+          onClose={() => setDeclareOpen(false)}
+          onSubmit={async (payload) => {
+            await api.createPayment({
+              campaignId: activeCampaign.campaignId,
+              ...payload,
+            });
+            await refreshState();
+            showToast('Paiement déclaré, en attente de validation.');
           }}
         />
       )}

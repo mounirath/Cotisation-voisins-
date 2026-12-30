@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Globe, ShieldCheck, Receipt, LayoutGrid, CheckCircle2 } from 'lucide-react';
+import { Globe, ShieldCheck, Receipt, LayoutGrid, CheckCircle2, Copy, Check } from 'lucide-react';
 import { DICTIONARY } from '../i18n/translations';
 import type { LangCode } from '../types/condo';
 
@@ -11,11 +11,31 @@ interface AuthScreenProps {
   onSignIn: () => Promise<void>;
   loading: boolean;
   error: string | null;
+  unauthorizedHost?: string | null;
 }
 
-export function AuthScreen({ lang, onToggleLang, onSignIn, loading, error }: AuthScreenProps) {
+export function AuthScreen({
+  lang,
+  onToggleLang,
+  onSignIn,
+  loading,
+  error,
+  unauthorizedHost,
+}: AuthScreenProps) {
   const t = DICTIONARY[lang];
   const [imgFailed, setImgFailed] = useState(false);
+  const [copiedHost, setCopiedHost] = useState(false);
+
+  const handleCopyHost = async () => {
+    if (!unauthorizedHost) return;
+    try {
+      await navigator.clipboard.writeText(unauthorizedHost);
+      setCopiedHost(true);
+      window.setTimeout(() => setCopiedHost(false), 2000);
+    } catch {
+      // clipboard unavailable
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#F4F6F8] text-slate-900 flex flex-col">
@@ -62,7 +82,7 @@ export function AuthScreen({ lang, onToggleLang, onSignIn, loading, error }: Aut
           ) : (
             <div className="absolute inset-0 bg-gradient-to-br from-slate-800 via-teal-900 to-slate-900" />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-slate-950/10" />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/20" />
 
           <div className="relative z-10 h-full flex flex-col justify-end p-8 lg:p-12 text-white">
             <p className="text-xs font-medium text-teal-200 mb-3 tracking-wide">
@@ -103,8 +123,39 @@ export function AuthScreen({ lang, onToggleLang, onSignIn, loading, error }: Aut
             </p>
 
             {error && (
-              <div className="mb-6 p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
-                {error}
+              <div className="mb-6 p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-900 space-y-2.5 text-start">
+                <p className="leading-relaxed">{error}</p>
+                {unauthorizedHost && (
+                  <div className="space-y-2 pt-1 text-xs text-red-800">
+                    <p>
+                      {lang === 'fr'
+                        ? 'Ajoutez ce domaine dans Firebase Console → Authentication → Settings → Authorized domains :'
+                        : 'أضف هذا النطاق في Firebase Console ← Authentication ← Settings ← Authorized domains:'}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 bg-white border border-red-200 rounded-md px-2.5 py-1.5">
+                      <code dir="ltr" className="font-mono text-[11px] text-slate-900 truncate">
+                        {unauthorizedHost}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopyHost}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded shrink-0 cursor-pointer"
+                      >
+                        {copiedHost ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-700" />
+                            <span>{lang === 'fr' ? 'Copié' : 'تم النسخ'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>{lang === 'fr' ? 'Copier' : 'نسخ'}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
