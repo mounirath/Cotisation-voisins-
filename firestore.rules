@@ -8,7 +8,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- Primitive Helpers ---
+    // --- Primitive Helpers (Legacy Google-Auth collections) ---
     function isSignedIn() {
       return request.auth != null;
     }
@@ -28,8 +28,57 @@ service cloud.firestore {
       );
     }
 
+    // --- Portal Helpers (Password-based Admin54 + Tenant Lots #1-#40 for Vercel/static hosts) ---
+    function isPortalAuth() {
+      return isSignedIn() && request.auth.token.email is string;
+    }
+
+    function isPortalAdminEmail() {
+      return isPortalAuth()
+        && request.auth.token.email == 'admin54@copro54.app'
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    function isPortalTenantEmail() {
+      return isPortalAuth()
+        && request.auth.token.email.matches('^lot(0[1-9]|[1-3][0-9]|40)@copro54\\.app$')
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    function isPortalAdmin() {
+      return isPortalAuth() && (
+        isPortalAdminEmail() ||
+        exists(/databases/$(database)/documents/portalAdmins/$(request.auth.uid)) ||
+        isAdmin()
+      );
+    }
+
+    function isPortalTenant() {
+      return isPortalAuth() && exists(/databases/$(database)/documents/portalTenants/$(request.auth.uid));
+    }
+
+    function isPortalMember() {
+      return isPortalAdmin() || isPortalTenant();
+    }
+
+    function portalTenantUnitId() {
+      return get(/databases/$(database)/documents/portalTenants/$(request.auth.uid)).data.unitId;
+    }
+
+    function portalActorId() {
+      return isPortalAdmin() ? 'admin' : portalTenantUnitId();
+    }
+
+    function portalActorRole() {
+      return isPortalAdmin() ? 'admin' : 'tenant';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUnitId(id) {
+      return id is string && id.matches('^lot_(0[1-9]|[1-3][0-9]|40)$');
     }
 
     function isValidDateStr(d) {
@@ -40,6 +89,18 @@ service cloud.firestore {
       return u is string && u.size() <= 500 && (u == '' || u.matches('^https://.*'));
     }
 
+    function isValidOptionalAttachment(att) {
+      return att == null || (
+        att is map
+        && att.keys().hasAll(['type', 'url'])
+        && att.keys().hasOnly(['type', 'url', 'label'])
+        && att.type is string && att.type in ['image', 'link']
+        && att.url is string && att.url.size() >= 8 && att.url.size() <= 500
+        && att.url.matches('^https://.*')
+        && (!('label' in att) || (att.label is string && att.label.size() <= 200))
+      );
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -48,7 +109,7 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // --- Validation Blueprints ---
+    // --- Validation Blueprints (Legacy Google-Auth collections) ---
     function isValidCondoSettings(d) {
       return d.keys().hasAll(['name', 'currency', 'totalUnits', 'initialized', 'updatedAt'])
         && d.keys().hasOnly(['name', 'address', 'currency', 'totalUnits', 'syndicName', 'bankName', 'iban', 'defaultAmount', 'initialized', 'updatedAt'])
@@ -228,16 +289,198 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
-    // --- Collection Rules ---
+    // --- Validation Blueprints (Portal collections for Vercel/static hosts) ---
+    function isValidPortalAdminDoc(d) {
+      return d.keys().hasAll(['uid', 'username', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'username', 'createdAt'])
+        && isValidId(d.uid)
+        && d.username is string && d.username.size() >= 3 && d.username.size() <= 60
+        && d.createdAt is timestamp;
+    }
 
-    // Admins registry
+    function isValidPortalTenantDoc(d) {
+      return d.keys().hasAll(['uid', 'unitId', 'lotNumber', 'fullName', 'email', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'unitId', 'lotNumber', 'fullName', 'email', 'createdAt'])
+        && isValidId(d.uid)
+        && isValidUnitId(d.unitId)
+        && d.lotNumber is number && d.lotNumber >= 1 && d.lotNumber <= 40
+        && int(d.unitId.split('_')[1]) == d.lotNumber
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && d.email is string && d.email.size() >= 6 && d.email.size() <= 120
+        && d.email == ('lot' + d.unitId.split('_')[1] + '@copro54.app')
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPortalMeta(d) {
+      return d.keys().hasAll(['initialized', 'condoName', 'adminUsername', 'updatedAt'])
+        && d.keys().hasOnly(['initialized', 'condoName', 'adminUsername', 'updatedAt'])
+        && d.initialized is bool
+        && d.condoName is string && d.condoName.size() >= 1 && d.condoName.size() <= 120
+        && d.adminUsername is string && d.adminUsername.size() >= 3 && d.adminUsername.size() <= 60
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPortalSettings(d) {
+      return d.keys().hasAll(['name', 'address', 'currency', 'totalUnits', 'syndicName', 'bankName', 'iban', 'defaultAmount', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'address', 'currency', 'totalUnits', 'syndicName', 'bankName', 'iban', 'defaultAmount', 'updatedAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
+        && d.address is string && d.address.size() <= 240
+        && d.currency is string && d.currency in ['DA', 'EUR', 'MAD', 'TND', 'USD']
+        && d.totalUnits is number && d.totalUnits == 40
+        && d.syndicName is string && d.syndicName.size() <= 120
+        && d.bankName is string && d.bankName.size() <= 120
+        && d.iban is string && d.iban.size() <= 80
+        && d.defaultAmount is number && d.defaultAmount >= 0 && d.defaultAmount <= 10000000
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPortalUnit(d) {
+      return d.keys().hasAll(['unitId', 'lotNumber', 'ownerName', 'email', 'phone', 'building', 'floor', 'surfaceM2', 'updatedAt'])
+        && d.keys().hasOnly(['unitId', 'lotNumber', 'ownerName', 'email', 'phone', 'building', 'floor', 'surfaceM2', 'hasPassword', 'updatedAt'])
+        && isValidUnitId(d.unitId)
+        && d.lotNumber is number && d.lotNumber >= 1 && d.lotNumber <= 40
+        && d.ownerName is string && d.ownerName.size() >= 1 && d.ownerName.size() <= 120
+        && d.email is string && d.email.size() <= 180
+        && d.phone is string && d.phone.size() <= 40
+        && d.building is string && d.building.size() <= 40
+        && d.floor is string && d.floor.size() <= 40
+        && d.surfaceM2 is number && d.surfaceM2 >= 0 && d.surfaceM2 <= 10000
+        && (!('hasPassword' in d) || d.hasPassword is bool)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPortalCampaign(d) {
+      return d.keys().hasAll(['campaignId', 'title', 'description', 'amountPerUnit', 'dueDate', 'status', 'createdAt'])
+        && d.keys().hasOnly(['campaignId', 'title', 'description', 'amountPerUnit', 'dueDate', 'status', 'createdAt'])
+        && isValidId(d.campaignId)
+        && d.title is string && d.title.size() >= 2 && d.title.size() <= 160
+        && d.description is string && d.description.size() <= 1000
+        && d.amountPerUnit is number && d.amountPerUnit > 0 && d.amountPerUnit <= 100000000
+        && isValidDateStr(d.dueDate)
+        && d.status is string && d.status in ['active', 'closed', 'draft']
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPortalUnitStatus(d) {
+      return d.keys().hasAll(['statusId', 'campaignId', 'unitId', 'lotNumber', 'amountDue', 'amountPaid', 'status', 'lastPaymentDate', 'reminderCount', 'lastReminderAt', 'updatedAt'])
+        && d.keys().hasOnly(['statusId', 'campaignId', 'unitId', 'lotNumber', 'amountDue', 'amountPaid', 'status', 'lastPaymentDate', 'reminderCount', 'lastReminderAt', 'updatedAt'])
+        && isValidId(d.statusId)
+        && isValidId(d.campaignId)
+        && isValidUnitId(d.unitId)
+        && d.lotNumber is number && d.lotNumber >= 1 && d.lotNumber <= 40
+        && d.amountDue is number && d.amountDue >= 0 && d.amountDue <= 100000000
+        && d.amountPaid is number && d.amountPaid >= 0 && d.amountPaid <= 100000000
+        && d.status is string && d.status in ['paid', 'partial', 'pending', 'overdue']
+        && isValidDateStr(d.lastPaymentDate)
+        && d.reminderCount is number && d.reminderCount >= 0 && d.reminderCount <= 1000
+        && d.lastReminderAt is string && d.lastReminderAt.size() <= 40
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPortalPayment(d) {
+      return d.keys().hasAll(['paymentId', 'campaignId', 'unitId', 'lotNumber', 'payerName', 'amount', 'paymentDate', 'method', 'reference', 'proofUrl', 'status', 'receiptNumber', 'notes', 'createdAt'])
+        && d.keys().hasOnly(['paymentId', 'campaignId', 'unitId', 'lotNumber', 'payerName', 'amount', 'paymentDate', 'method', 'reference', 'proofUrl', 'status', 'receiptNumber', 'notes', 'createdAt'])
+        && isValidId(d.paymentId)
+        && isValidId(d.campaignId)
+        && isValidUnitId(d.unitId)
+        && d.lotNumber is number && d.lotNumber >= 1 && d.lotNumber <= 40
+        && d.payerName is string && d.payerName.size() >= 1 && d.payerName.size() <= 120
+        && d.amount is number && d.amount > 0 && d.amount <= 100000000
+        && isValidDateStr(d.paymentDate)
+        && d.method is string && d.method in ['cash', 'transfer', 'check']
+        && d.reference is string && d.reference.size() <= 100
+        && isValidOptionalUrl(d.proofUrl)
+        && d.status is string && d.status in ['pending_validation', 'validated', 'rejected']
+        && d.receiptNumber is string && d.receiptNumber.size() <= 64
+        && d.notes is string && d.notes.size() <= 600
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPortalExpense(d) {
+      return d.keys().hasAll(['expenseId', 'kind', 'plannedStatus', 'title', 'description', 'amount', 'expenseDate', 'category', 'vendor', 'receiptRef', 'receiptUrl', 'priority', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['expenseId', 'kind', 'plannedStatus', 'title', 'description', 'amount', 'expenseDate', 'category', 'vendor', 'receiptRef', 'receiptUrl', 'priority', 'createdAt', 'updatedAt'])
+        && isValidId(d.expenseId)
+        && d.kind is string && d.kind in ['completed', 'planned']
+        && d.plannedStatus is string && d.plannedStatus in ['planned', 'approved', 'in_progress', 'completed']
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 180
+        && d.description is string && d.description.size() <= 1200
+        && d.amount is number && d.amount > 0 && d.amount <= 1000000000
+        && isValidDateStr(d.expenseDate)
+        && d.category is string && d.category in ['ascenseur', 'eclairage', 'entretien', 'plomberie', 'securite', 'jardinage', 'administratif', 'autre']
+        && d.vendor is string && d.vendor.size() <= 140
+        && d.receiptRef is string && d.receiptRef.size() <= 100
+        && isValidOptionalUrl(d.receiptUrl)
+        && d.priority is string && d.priority in ['low', 'medium', 'high']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPortalAnnouncement(d) {
+      return d.keys().hasAll(['announcementId', 'title', 'content', 'category', 'pinned', 'linkUrl', 'imageUrl', 'authorName', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['announcementId', 'title', 'content', 'category', 'pinned', 'linkUrl', 'imageUrl', 'authorName', 'createdAt', 'updatedAt'])
+        && isValidId(d.announcementId)
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 180
+        && d.content is string && d.content.size() >= 1 && d.content.size() <= 2000
+        && d.category is string && d.category in ['travaux', 'reunion', 'securite', 'entretien', 'information']
+        && d.pinned is bool
+        && isValidOptionalUrl(d.linkUrl)
+        && isValidOptionalUrl(d.imageUrl)
+        && d.authorName is string && d.authorName.size() >= 1 && d.authorName.size() <= 120
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPortalChat(d) {
+      return d.keys().hasAll(['messageId', 'senderId', 'senderName', 'senderRole', 'lotNumber', 'text', 'attachment', 'createdAt'])
+        && d.keys().hasOnly(['messageId', 'senderId', 'senderName', 'senderRole', 'lotNumber', 'text', 'attachment', 'createdAt'])
+        && isValidId(d.messageId)
+        && d.senderId is string && d.senderId.size() >= 1 && d.senderId.size() <= 32
+        && d.senderName is string && d.senderName.size() >= 1 && d.senderName.size() <= 120
+        && d.senderRole is string && d.senderRole in ['admin', 'tenant']
+        && d.lotNumber is number && d.lotNumber >= 0 && d.lotNumber <= 40
+        && d.text is string && d.text.size() <= 1500
+        && isValidOptionalAttachment(d.attachment)
+        && (d.text.size() > 0 || d.attachment != null)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPortalInbox(d) {
+      return d.keys().hasAll(['messageId', 'senderId', 'senderName', 'senderRole', 'senderLot', 'recipientId', 'text', 'attachment', 'read', 'createdAt'])
+        && d.keys().hasOnly(['messageId', 'senderId', 'senderName', 'senderRole', 'senderLot', 'recipientId', 'text', 'attachment', 'read', 'createdAt'])
+        && isValidId(d.messageId)
+        && d.senderId is string && d.senderId.size() >= 1 && d.senderId.size() <= 32
+        && d.senderName is string && d.senderName.size() >= 1 && d.senderName.size() <= 120
+        && d.senderRole is string && d.senderRole in ['admin', 'tenant']
+        && d.senderLot is number && d.senderLot >= 0 && d.senderLot <= 40
+        && d.recipientId is string && (d.recipientId == 'admin' || isValidUnitId(d.recipientId))
+        && d.text is string && d.text.size() <= 1500
+        && isValidOptionalAttachment(d.attachment)
+        && (d.text.size() > 0 || d.attachment != null)
+        && d.read is bool
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPortalAuditLog(d) {
+      return d.keys().hasAll(['logId', 'action', 'entityType', 'entityId', 'actor', 'summary', 'amount', 'createdAt'])
+        && d.keys().hasOnly(['logId', 'action', 'entityType', 'entityId', 'actor', 'summary', 'amount', 'createdAt'])
+        && isValidId(d.logId)
+        && d.action is string && d.action.size() >= 1 && d.action.size() <= 80
+        && d.entityType is string && d.entityType.size() >= 1 && d.entityType.size() <= 40
+        && isValidId(d.entityId)
+        && d.actor is string && d.actor.size() >= 1 && d.actor.size() <= 120
+        && d.summary is string && d.summary.size() >= 1 && d.summary.size() <= 400
+        && d.amount is number && d.amount >= 0
+        && d.createdAt is timestamp;
+    }
+
+    // --- Legacy Google-Auth Collection Rules ---
+
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list: if false;
       allow write: if false;
     }
 
-    // Condo Settings (non-PII general config)
     match /settings/{docId} {
       allow get: if isValidId(docId) && isVerified();
       allow list: if false;
@@ -246,7 +489,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Transparent Treasury Summary (zero PII)
     match /treasury/{docId} {
       allow get: if isValidId(docId) && isVerified();
       allow list: if false;
@@ -255,7 +497,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // User Profiles (PII isolated)
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
@@ -280,7 +521,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 40 Units / Neighbors (PII strictly restricted to owner or admin)
     match /units/{unitId} {
       allow get: if isValidId(unitId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
       allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
@@ -289,7 +529,6 @@ service cloud.firestore {
       allow delete: if isValidId(unitId) && isAdmin();
     }
 
-    // Campaigns (Appels de fonds)
     match /campaigns/{campaignId} {
       allow get: if isValidId(campaignId) && (isAdmin() || (isVerified() && existing().status in ['active', 'closed']));
       allow list: if isAdmin() || (isVerified() && resource.data.status in ['active', 'closed']);
@@ -298,7 +537,6 @@ service cloud.firestore {
       allow delete: if isValidId(campaignId) && isAdmin();
     }
 
-    // Per-Unit Payment Statuses (40 rows per campaign)
     match /unitStatuses/{statusId} {
       allow get: if isValidId(statusId) && (isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
       allow list: if isAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
@@ -307,7 +545,6 @@ service cloud.firestore {
       allow delete: if isValidId(statusId) && isAdmin();
     }
 
-    // Payments / Contributions
     match /payments/{paymentId} {
       allow get: if isValidId(paymentId) && (isAdmin() || (isVerified() && existing().payerUid == request.auth.uid));
       allow list: if isAdmin() || (isVerified() && resource.data.payerUid == request.auth.uid);
@@ -340,7 +577,6 @@ service cloud.firestore {
       allow delete: if isValidId(paymentId) && isAdmin();
     }
 
-    // Expenses (Public condo transparency journal)
     match /expenses/{expenseId} {
       allow get: if isValidId(expenseId) && (isAdmin() || (isVerified() && existing().visibility == 'public'));
       allow list: if isAdmin() || (isVerified() && resource.data.visibility == 'public');
@@ -361,7 +597,6 @@ service cloud.firestore {
       allow delete: if isValidId(expenseId) && isAdmin();
     }
 
-    // Notifications (broadcast 'all' or targeted to specific uid)
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && (isAdmin() || (isVerified() && (existing().targetUid == request.auth.uid || existing().targetUid == 'all')));
       allow list: if isAdmin() || (isVerified() && (resource.data.targetUid == request.auth.uid || resource.data.targetUid == 'all'));
@@ -378,7 +613,6 @@ service cloud.firestore {
       allow delete: if isValidId(notificationId) && isAdmin();
     }
 
-    // Immutable Audit Logs (Syndic read & append-only)
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
@@ -392,7 +626,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Lot Claims (Neighbor links Google account to Lot #1-#40)
     match /lotClaims/{claimId} {
       allow get: if isValidId(claimId) && (isAdmin() || (isVerified() && existing().uid == request.auth.uid));
       allow list: if isAdmin() || (isVerified() && resource.data.uid == request.auth.uid);
@@ -412,6 +645,183 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin();
       allow delete: if isValidId(claimId) && isAdmin();
+    }
+
+    // --- Portal Collection Rules (Password Auth + Real-Time Sync on Vercel/Static Hosts) ---
+
+    match /portalAdmins/{uid} {
+      allow get: if isValidId(uid) && isPortalAuth() && (request.auth.uid == uid || isPortalAdmin());
+      allow list: if false;
+      allow create: if isValidId(uid)
+        && isPortalAdminEmail()
+        && request.auth.uid == uid
+        && isValidPortalAdminDoc(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /portalTenants/{uid} {
+      allow get: if isValidId(uid) && isPortalAuth() && (request.auth.uid == uid || isPortalAdmin());
+      allow list: if isPortalAdmin();
+      allow create: if isValidId(uid)
+        && isPortalTenantEmail()
+        && request.auth.uid == uid
+        && isValidPortalTenantDoc(incoming())
+        && incoming().uid == uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(uid)
+        && isValidPortalTenantDoc(incoming())
+        && isPortalAdmin()
+        && incoming().uid == existing().uid
+        && incoming().unitId == existing().unitId
+        && incoming().lotNumber == existing().lotNumber
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    match /portalMeta/{docId} {
+      allow get: if isValidId(docId) && docId == 'bootstrap';
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'bootstrap' && isValidPortalMeta(incoming()) && incoming().updatedAt == request.time && isPortalAdmin();
+      allow update: if isValidId(docId) && docId == 'bootstrap' && isValidPortalMeta(incoming()) && incoming().updatedAt == request.time && isPortalAdmin();
+      allow delete: if false;
+    }
+
+    match /portalSettings/{docId} {
+      allow get: if isValidId(docId) && isPortalMember();
+      allow list: if false;
+      allow create: if isValidId(docId) && isValidPortalSettings(incoming()) && incoming().updatedAt == request.time && isPortalAdmin();
+      allow update: if isValidId(docId) && isValidPortalSettings(incoming()) && incoming().updatedAt == request.time && isPortalAdmin();
+      allow delete: if false;
+    }
+
+    match /portalUnits/{unitId} {
+      allow get: if isValidUnitId(unitId) && (isPortalAdmin() || (isPortalTenant() && portalTenantUnitId() == unitId));
+      allow list: if isPortalAdmin();
+      allow create: if isValidUnitId(unitId) && isValidPortalUnit(incoming()) && incoming().unitId == unitId && incoming().updatedAt == request.time && isPortalAdmin();
+      allow update: if isValidUnitId(unitId)
+        && isValidPortalUnit(incoming())
+        && incoming().unitId == existing().unitId
+        && incoming().lotNumber == existing().lotNumber
+        && incoming().updatedAt == request.time
+        && (
+          isPortalAdmin() ||
+          (
+            isPortalTenant()
+            && portalTenantUnitId() == unitId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'phone', 'hasPassword', 'updatedAt'])
+            && incoming().hasPassword == true
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /portalCampaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && isPortalMember();
+      allow list: if isPortalMember();
+      allow create: if isValidId(campaignId) && isValidPortalCampaign(incoming()) && incoming().campaignId == campaignId && incoming().createdAt == request.time && isPortalAdmin();
+      allow update: if isValidId(campaignId) && isValidPortalCampaign(incoming()) && incoming().campaignId == existing().campaignId && incoming().createdAt == existing().createdAt && isPortalAdmin();
+      allow delete: if isValidId(campaignId) && isPortalAdmin();
+    }
+
+    match /portalUnitStatuses/{statusId} {
+      allow get: if isValidId(statusId) && (isPortalAdmin() || (isPortalTenant() && existing().unitId == portalTenantUnitId()));
+      allow list: if isPortalAdmin() || (isPortalTenant() && resource.data.unitId == portalTenantUnitId());
+      allow create: if isValidId(statusId) && isValidPortalUnitStatus(incoming()) && incoming().statusId == statusId && incoming().updatedAt == request.time && isPortalAdmin();
+      allow update: if isValidId(statusId) && isValidPortalUnitStatus(incoming()) && incoming().statusId == existing().statusId && incoming().campaignId == existing().campaignId && incoming().unitId == existing().unitId && incoming().updatedAt == request.time && isPortalAdmin();
+      allow delete: if isValidId(statusId) && isPortalAdmin();
+    }
+
+    match /portalPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isPortalAdmin() || (isPortalTenant() && existing().unitId == portalTenantUnitId()));
+      allow list: if isPortalAdmin() || (isPortalTenant() && resource.data.unitId == portalTenantUnitId());
+      allow create: if isValidId(paymentId)
+        && isValidPortalPayment(incoming())
+        && incoming().paymentId == paymentId
+        && incoming().createdAt == request.time
+        && (
+          isPortalAdmin() ||
+          (
+            isPortalTenant()
+            && incoming().unitId == portalTenantUnitId()
+            && incoming().status == 'pending_validation'
+            && incoming().receiptNumber == ''
+          )
+        );
+      allow update: if isValidId(paymentId)
+        && isValidPortalPayment(incoming())
+        && incoming().paymentId == existing().paymentId
+        && incoming().unitId == existing().unitId
+        && incoming().campaignId == existing().campaignId
+        && incoming().createdAt == existing().createdAt
+        && isPortalAdmin();
+      allow delete: if isValidId(paymentId) && isPortalAdmin();
+    }
+
+    match /portalExpenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isPortalMember();
+      allow list: if isPortalMember();
+      allow create: if isValidId(expenseId) && isValidPortalExpense(incoming()) && incoming().expenseId == expenseId && incoming().createdAt == request.time && incoming().updatedAt == request.time && isPortalAdmin();
+      allow update: if isValidId(expenseId) && isValidPortalExpense(incoming()) && incoming().expenseId == existing().expenseId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && isPortalAdmin();
+      allow delete: if isValidId(expenseId) && isPortalAdmin();
+    }
+
+    match /portalAnnouncements/{announcementId} {
+      allow get: if isValidId(announcementId) && isPortalMember();
+      allow list: if isPortalMember();
+      allow create: if isValidId(announcementId) && isValidPortalAnnouncement(incoming()) && incoming().announcementId == announcementId && incoming().createdAt == request.time && incoming().updatedAt == request.time && isPortalAdmin();
+      allow update: if isValidId(announcementId) && isValidPortalAnnouncement(incoming()) && incoming().announcementId == existing().announcementId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && isPortalAdmin();
+      allow delete: if isValidId(announcementId) && isPortalAdmin();
+    }
+
+    match /portalChat/{messageId} {
+      allow get: if isValidId(messageId) && isPortalMember();
+      allow list: if isPortalMember();
+      allow create: if isValidId(messageId)
+        && isPortalMember()
+        && isValidPortalChat(incoming())
+        && incoming().messageId == messageId
+        && incoming().senderId == portalActorId()
+        && incoming().senderRole == portalActorRole()
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(messageId) && isPortalAdmin();
+    }
+
+    match /portalInbox/{messageId} {
+      allow get: if isValidId(messageId) && isPortalMember() && (existing().senderId == portalActorId() || existing().recipientId == portalActorId());
+      allow list: if isPortalMember() && (resource.data.senderId == portalActorId() || resource.data.recipientId == portalActorId());
+      allow create: if isValidId(messageId)
+        && isPortalMember()
+        && isValidPortalInbox(incoming())
+        && incoming().messageId == messageId
+        && incoming().senderId == portalActorId()
+        && incoming().senderRole == portalActorRole()
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(messageId)
+        && isPortalMember()
+        && isValidPortalInbox(incoming())
+        && existing().recipientId == portalActorId()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && incoming().read == true;
+      allow delete: if false;
+    }
+
+    match /portalAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isPortalAdmin();
+      allow list: if isPortalAdmin();
+      allow create: if isValidId(logId)
+        && isPortalAdmin()
+        && isValidPortalAuditLog(incoming())
+        && incoming().logId == logId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

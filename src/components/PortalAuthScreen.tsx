@@ -19,16 +19,17 @@ interface PortalAuthScreenProps {
   lang: LangCode;
   condoName: string;
   adminSetupRequired: boolean;
-  backendUnavailable?: boolean;
   onToggleLang: () => void;
   onAuthenticated: (token: string, user: PortalUser) => void;
 }
+
+const FIREBASE_AUTH_PROVIDERS_URL =
+  'https://console.firebase.google.com/project/elegant-impulse-s53bd/authentication/providers';
 
 export function PortalAuthScreen({
   lang,
   condoName,
   adminSetupRequired,
-  backendUnavailable = false,
   onToggleLang,
   onAuthenticated,
 }: PortalAuthScreenProps) {
@@ -68,11 +69,13 @@ export function PortalAuthScreen({
         : await api.adminLogin(adminUsername, adminPassword);
       onAuthenticated(res.token, res.user);
     } catch (err) {
-      if (err instanceof ApiError && err.isBackendMissing) {
+      if (err instanceof Error && err.message === 'FIREBASE_EMAIL_DISABLED') {
+        setError('FIREBASE_EMAIL_DISABLED');
+      } else if (err instanceof ApiError && err.isBackendMissing) {
         setError(
           lang === 'fr'
-            ? `Serveur API introuvable sur ${window.location.hostname} (404). Cet hébergement statique ne lance pas le serveur Node.js ni le chat en direct.`
-            : `خادم التطبيق (/api) غير متوفر على ${window.location.hostname} (404). هذه الاستضافة الثابتة لا تشغّل الخادم أو المحادثة الفورية.`
+            ? `Connexion temporairement indisponible sur ${window.location.hostname}. Réessayez dans un instant.`
+            : `تعذر الاتصال مؤقتاً على ${window.location.hostname}.`
         );
       } else {
         setError(err instanceof Error ? err.message : 'Erreur de connexion.');
@@ -98,11 +101,13 @@ export function PortalAuthScreen({
           : await api.tenantLogin(lotNumber, tenantPassword);
       onAuthenticated(res.token, res.user);
     } catch (err) {
-      if (err instanceof ApiError && err.isBackendMissing) {
+      if (err instanceof Error && err.message === 'FIREBASE_EMAIL_DISABLED') {
+        setError('FIREBASE_EMAIL_DISABLED');
+      } else if (err instanceof ApiError && err.isBackendMissing) {
         setError(
           lang === 'fr'
-            ? `Serveur API introuvable sur ${window.location.hostname} (404). Cet hébergement statique ne lance pas le serveur Node.js ni le chat en direct.`
-            : `خادم التطبيق (/api) غير متوفر على ${window.location.hostname} (404). هذه الاستضافة الثابتة لا تشغّل الخادم أو المحادثة الفورية.`
+            ? `Connexion temporairement indisponible sur ${window.location.hostname}. Réessayez dans un instant.`
+            : `تعذر الاتصال مؤقتاً على ${window.location.hostname}.`
         );
       } else {
         setError(err instanceof Error ? err.message : 'Erreur de connexion.');
@@ -230,29 +235,37 @@ export function PortalAuthScreen({
               </button>
             </div>
 
-            {backendUnavailable && (
+            {error === 'FIREBASE_EMAIL_DISABLED' ? (
               <div className="mb-5 p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <p className="font-semibold">
                     {lang === 'fr'
-                      ? 'Serveur backend non actif sur ce domaine'
-                      : 'الخادم الخلفي غير مشغّل على هذا الرابط'}
+                      ? 'Activez la connexion E-mail/Mot de passe dans Firebase (1 clic)'
+                      : 'فعّل خيار البريد وكلمة المرور في Firebase (نقرة واحدة)'}
                   </p>
                   <p>
                     {lang === 'fr'
-                      ? `Le domaine « ${window.location.hostname} » sert uniquement l’interface statique (sans /api ni WebSocket). Utilisez le lien de l’application publiée depuis AI Studio ou un hébergement Node.js exécutant le serveur.`
-                      : `النطاق « ${window.location.hostname} » يعرض الواجهة فقط بدون خادم البيانات (/api) والمحادثة المباشرة. يرجى فتح رابط التطبيق المنشور من AI Studio أو استضافة تدعم Node.js.`}
+                      ? 'Pour faire fonctionner les sessions Admin54 et Locataire directement sur Vercel sans erreur 404, activez le fournisseur « Adresse e-mail/Mot de passe » :'
+                      : 'لتشغيل حساب Admin54 وحسابات السكان مباشرة على Vercel، فعّل خيار Email/Password في Firebase:'}
                   </p>
+                  <a
+                    href={FIREBASE_AUTH_PROVIDERS_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block font-semibold text-[#0F766E] underline"
+                  >
+                    {lang === 'fr'
+                      ? 'Ouvrir Firebase Authentication →'
+                      : 'فتح إعدادات Firebase Authentication ←'}
+                  </a>
                 </div>
               </div>
-            )}
-
-            {error && (
+            ) : error ? (
               <div className="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
                 {error}
               </div>
-            )}
+            ) : null}
 
             {roleTab === 'admin' ? (
               <form onSubmit={handleAdminSubmit} className="space-y-4">
@@ -413,7 +426,7 @@ export function PortalAuthScreen({
                   <input
                     required
                     type="password"
-                    minLength={4}
+                    minLength={tenantMode === 'register' ? 6 : 4}
                     value={tenantPassword}
                     onChange={(e) => setTenantPassword(e.target.value)}
                     autoComplete={tenantMode === 'register' ? 'new-password' : 'current-password'}

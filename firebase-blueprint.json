@@ -257,6 +257,58 @@
     "/lotClaims/{claimId}": {
       "schema": { "$ref": "#/entities/LotClaim" },
       "description": "Demandes d'association compte-lot soumises par les voisins."
+    },
+    "/portalAdmins/{uid}": {
+      "schema": "PortalAdmin",
+      "description": "Registre des administrateurs du portail (admin54)."
+    },
+    "/portalTenants/{uid}": {
+      "schema": "PortalTenant",
+      "description": "Association compte locataire vers lot #1-#40."
+    },
+    "/portalMeta/{docId}": {
+      "schema": "PortalMeta",
+      "description": "Indicateur d'initialisation et nom public de la résidence."
+    },
+    "/portalSettings/{docId}": {
+      "schema": "PortalSettings",
+      "description": "Configuration de la résidence pour le portail."
+    },
+    "/portalUnits/{unitId}": {
+      "schema": "PortalUnit",
+      "description": "Fiches des 40 lots (PII isolée)."
+    },
+    "/portalCampaigns/{campaignId}": {
+      "schema": "PortalCampaign",
+      "description": "Appels de fonds du portail."
+    },
+    "/portalUnitStatuses/{statusId}": {
+      "schema": "PortalUnitStatus",
+      "description": "Statuts de cotisation par lot et par campagne."
+    },
+    "/portalPayments/{paymentId}": {
+      "schema": "PortalPayment",
+      "description": "Paiements et déclarations avec reçus PDF."
+    },
+    "/portalExpenses/{expenseId}": {
+      "schema": "PortalExpense",
+      "description": "Dépenses des travaux accomplis et futurs travaux prévus."
+    },
+    "/portalAnnouncements/{announcementId}": {
+      "schema": "PortalAnnouncement",
+      "description": "Annonces pour les habitants."
+    },
+    "/portalChat/{messageId}": {
+      "schema": "PortalChat",
+      "description": "Discussion instantanée de groupe entre voisins."
+    },
+    "/portalInbox/{messageId}": {
+      "schema": "PortalInbox",
+      "description": "Boîte de réception privée entre administration et voisins."
+    },
+    "/portalAuditLogs/{logId}": {
+      "schema": "PortalAuditLog",
+      "description": "Journal d'audit immuable du portail."
     }
   }
 }

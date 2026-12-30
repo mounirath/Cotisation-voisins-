@@ -1,3 +1,4 @@
+import { firebasePortalApi } from './firebasePortalClient';
 import type {
   ChatAttachment,
   InboxContact,
@@ -14,6 +15,11 @@ import type {
 
 // Token lives strictly in JS memory (never localStorage or sessionStorage)
 let authToken: string | null = null;
+let backendMode: 'node' | 'firebase' = 'node';
+
+export function getBackendMode(): 'node' | 'firebase' {
+  return backendMode;
+}
 
 export function setSessionToken(token: string | null) {
   authToken = token;
@@ -21,6 +27,13 @@ export function setSessionToken(token: string | null) {
 
 export function getSessionToken(): string | null {
   return authToken;
+}
+
+export async function logoutSession() {
+  authToken = null;
+  if (backendMode === 'firebase') {
+    await firebasePortalApi.logout();
+  }
 }
 
 export class ApiError extends Error {
@@ -55,7 +68,7 @@ async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T>
       !isJson && (res.status === 404 || res.status === 405 || res.status === 502 || res.status === 503);
     if (isBackendMissing) {
       throw new ApiError(
-        'Le serveur backend (/api) n’est pas actif sur cet hébergement. Ouvrez l’application publiée ou un serveur Node.js (npm run start).',
+        'Le serveur backend (/api) n’est pas actif sur cet hébergement.',
         res.status,
         true
       );
@@ -63,54 +76,78 @@ async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T>
     throw new ApiError(serverError || `HTTP ${res.status}`, res.status, false);
   }
   if (!isJson) {
-    throw new ApiError(
-      'Réponse serveur inattendue (hébergement statique sans serveur Node.js).',
-      res.status,
-      true
-    );
+    throw new ApiError('Réponse serveur inattendue.', res.status, true);
   }
   return data as T;
 }
 
 export const api = {
-  authStatus: () =>
-    apiRequest<{ adminSetupRequired: boolean; envOverrideActive: boolean; condoName: string }>(
-      '/api/auth/status'
-    ),
+  authStatus: async () => {
+    try {
+      const res = await apiRequest<{
+        adminSetupRequired: boolean;
+        envOverrideActive: boolean;
+        condoName: string;
+      }>('/api/auth/status');
+      backendMode = 'node';
+      return res;
+    } catch (err) {
+      if (err instanceof ApiError && !err.isBackendMissing) {
+        throw err;
+      }
+      // Automatically switch to Firebase Firestore + Auth on static hosts (e.g. Vercel)
+      backendMode = 'firebase';
+      return firebasePortalApi.authStatus();
+    }
+  },
 
   adminSetup: (username: string, password: string) =>
-    apiRequest<{ token: string; user: PortalUser }>('/api/auth/admin/setup', {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.adminSetup(username, password)
+      : apiRequest<{ token: string; user: PortalUser }>('/api/auth/admin/setup', {
+          method: 'POST',
+          body: JSON.stringify({ username, password }),
+        }),
 
   adminLogin: (username: string, password: string) =>
-    apiRequest<{ token: string; user: PortalUser }>('/api/auth/admin/login', {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.adminLogin(username, password)
+      : apiRequest<{ token: string; user: PortalUser }>('/api/auth/admin/login', {
+          method: 'POST',
+          body: JSON.stringify({ username, password }),
+        }),
 
   updateAdminCredentials: (currentPassword: string, newUsername: string, newPassword: string) =>
-    apiRequest<{ ok: boolean; username: string }>('/api/auth/admin/credentials', {
-      method: 'POST',
-      body: JSON.stringify({ currentPassword, newUsername, newPassword }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.updateAdminCredentials(currentPassword, newUsername, newPassword)
+      : apiRequest<{ ok: boolean; username: string }>('/api/auth/admin/credentials', {
+          method: 'POST',
+          body: JSON.stringify({ currentPassword, newUsername, newPassword }),
+        }),
 
   tenantRegister: (payload: { lotNumber: number; fullName: string; phone: string; password: string }) =>
-    apiRequest<{ token: string; user: PortalUser }>('/api/auth/tenant/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.tenantRegister(payload)
+      : apiRequest<{ token: string; user: PortalUser }>('/api/auth/tenant/register', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   tenantLogin: (lotNumber: number, password: string) =>
-    apiRequest<{ token: string; user: PortalUser }>('/api/auth/tenant/login', {
-      method: 'POST',
-      body: JSON.stringify({ lotNumber, password }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.tenantLogin(lotNumber, password)
+      : apiRequest<{ token: string; user: PortalUser }>('/api/auth/tenant/login', {
+          method: 'POST',
+          body: JSON.stringify({ lotNumber, password }),
+        }),
 
-  getState: () => apiRequest<PortalStateResponse>('/api/condo/state'),
+  getState: () =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.getState()
+      : apiRequest<PortalStateResponse>('/api/condo/state'),
 
   uploadImage: (file: File) => {
+    if (backendMode === 'firebase') return firebasePortalApi.uploadImage(file);
     const fd = new FormData();
     fd.append('file', file);
     return apiRequest<{ url: string; mime: string }>('/api/uploads', {
@@ -120,25 +157,31 @@ export const api = {
   },
 
   updateSettings: (patch: Partial<PortalSettings>) =>
-    apiRequest<PortalSettings>('/api/condo/settings', {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.updateSettings(patch)
+      : apiRequest<PortalSettings>('/api/condo/settings', {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
 
   updateUnit: (
     lotNumber: number,
     patch: { ownerName?: string; email?: string; phone?: string; building?: string; floor?: string; surfaceM2?: number }
   ) =>
-    apiRequest(`/api/condo/units/${lotNumber}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.updateUnit(lotNumber, patch)
+      : apiRequest(`/api/condo/units/${lotNumber}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
 
   resetTenantPassword: (lotNumber: number, newPassword: string) =>
-    apiRequest<{ ok: boolean }>(`/api/condo/units/${lotNumber}/reset-password`, {
-      method: 'POST',
-      body: JSON.stringify({ newPassword }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.resetTenantPassword(lotNumber, newPassword)
+      : apiRequest<{ ok: boolean }>(`/api/condo/units/${lotNumber}/reset-password`, {
+          method: 'POST',
+          body: JSON.stringify({ newPassword }),
+        }),
 
   createCampaign: (payload: {
     title: string;
@@ -147,10 +190,12 @@ export const api = {
     dueDate: string;
     makeActive: boolean;
   }) =>
-    apiRequest('/api/condo/campaigns', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.createCampaign(payload)
+      : apiRequest('/api/condo/campaigns', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   createPayment: (payload: {
     lotNumber?: number;
@@ -162,85 +207,115 @@ export const api = {
     proofUrl?: string;
     notes: string;
   }) =>
-    apiRequest<PortalPayment>('/api/condo/payments', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.createPayment(payload)
+      : apiRequest<PortalPayment>('/api/condo/payments', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   reviewPayment: (paymentId: string, approve: boolean) =>
-    apiRequest<PortalPayment>(`/api/condo/payments/${paymentId}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ approve }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.reviewPayment(paymentId, approve)
+      : apiRequest<PortalPayment>(`/api/condo/payments/${paymentId}/review`, {
+          method: 'POST',
+          body: JSON.stringify({ approve }),
+        }),
 
   createExpense: (payload: Partial<PortalExpense>) =>
-    apiRequest<PortalExpense>('/api/condo/expenses', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.createExpense(payload)
+      : apiRequest<PortalExpense>('/api/condo/expenses', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   updateExpense: (expenseId: string, patch: Partial<PortalExpense>) =>
-    apiRequest<PortalExpense>(`/api/condo/expenses/${expenseId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.updateExpense(expenseId, patch)
+      : apiRequest<PortalExpense>(`/api/condo/expenses/${expenseId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
 
   deleteExpense: (expenseId: string) =>
-    apiRequest<{ ok: boolean }>(`/api/condo/expenses/${expenseId}`, {
-      method: 'DELETE',
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.deleteExpense(expenseId)
+      : apiRequest<{ ok: boolean }>(`/api/condo/expenses/${expenseId}`, {
+          method: 'DELETE',
+        }),
 
   createAnnouncement: (payload: Partial<PortalAnnouncement>) =>
-    apiRequest<PortalAnnouncement>('/api/condo/announcements', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.createAnnouncement(payload)
+      : apiRequest<PortalAnnouncement>('/api/condo/announcements', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
   updateAnnouncement: (id: string, patch: Partial<PortalAnnouncement>) =>
-    apiRequest<PortalAnnouncement>(`/api/condo/announcements/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.updateAnnouncement(id, patch)
+      : apiRequest<PortalAnnouncement>(`/api/condo/announcements/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
 
   deleteAnnouncement: (id: string) =>
-    apiRequest<{ ok: boolean }>(`/api/condo/announcements/${id}`, {
-      method: 'DELETE',
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.deleteAnnouncement(id)
+      : apiRequest<{ ok: boolean }>(`/api/condo/announcements/${id}`, {
+          method: 'DELETE',
+        }),
 
   sendReminders: (lotNumbers: number[], title: string, message: string) =>
-    apiRequest<{ ok: boolean; count: number }>('/api/condo/reminders', {
-      method: 'POST',
-      body: JSON.stringify({ lotNumbers, title, message }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.sendReminders(lotNumbers, title, message)
+      : apiRequest<{ ok: boolean; count: number }>('/api/condo/reminders', {
+          method: 'POST',
+          body: JSON.stringify({ lotNumbers, title, message }),
+        }),
 
   getChat: () =>
-    apiRequest<{ messages: PortalChatMessage[]; online: OnlineUser[] }>('/api/chat/messages'),
+    backendMode === 'firebase'
+      ? firebasePortalApi.getChat()
+      : apiRequest<{ messages: PortalChatMessage[]; online: OnlineUser[] }>('/api/chat/messages'),
 
   sendChat: (text: string, attachment?: ChatAttachment | null) =>
-    apiRequest<PortalChatMessage>('/api/chat/messages', {
-      method: 'POST',
-      body: JSON.stringify({ text, attachment }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.sendChat(text, attachment)
+      : apiRequest<PortalChatMessage>('/api/chat/messages', {
+          method: 'POST',
+          body: JSON.stringify({ text, attachment }),
+        }),
 
   deleteChat: (messageId: string) =>
-    apiRequest<{ ok: boolean }>(`/api/chat/messages/${messageId}`, {
-      method: 'DELETE',
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.deleteChat(messageId)
+      : apiRequest<{ ok: boolean }>(`/api/chat/messages/${messageId}`, {
+          method: 'DELETE',
+        }),
 
   getInbox: () =>
-    apiRequest<{ messages: PortalInboxMessage[]; contacts: InboxContact[] }>('/api/inbox/messages'),
+    backendMode === 'firebase'
+      ? firebasePortalApi.getInbox()
+      : apiRequest<{ messages: PortalInboxMessage[]; contacts: InboxContact[] }>('/api/inbox/messages'),
 
   sendInbox: (recipientId: string, text: string, attachment?: ChatAttachment | null) =>
-    apiRequest<PortalInboxMessage>('/api/inbox/messages', {
-      method: 'POST',
-      body: JSON.stringify({ recipientId, text, attachment }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.sendInbox(recipientId, text, attachment)
+      : apiRequest<PortalInboxMessage>('/api/inbox/messages', {
+          method: 'POST',
+          body: JSON.stringify({ recipientId, text, attachment }),
+        }),
 
   markInboxRead: (partnerId: string) =>
-    apiRequest<{ ok: boolean }>('/api/inbox/read', {
-      method: 'POST',
-      body: JSON.stringify({ partnerId }),
-    }),
+    backendMode === 'firebase'
+      ? firebasePortalApi.markInboxRead(partnerId)
+      : apiRequest<{ ok: boolean }>('/api/inbox/read', {
+          method: 'POST',
+          body: JSON.stringify({ partnerId }),
+        }),
 };
 
 export interface WsEventHandlers {
@@ -253,6 +328,10 @@ export interface WsEventHandlers {
 }
 
 export function createRealtimeSocket(token: string, handlers: WsEventHandlers) {
+  if (backendMode === 'firebase') {
+    return firebasePortalApi.subscribeRealtime(handlers);
+  }
+
   let ws: WebSocket | null = null;
   let closedByUser = false;
   let reconnectTimer: number | null = null;
