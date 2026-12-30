@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  Check,
+  Copy,
   Download,
   Globe,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -52,6 +55,7 @@ import { WorksAndExpensesView } from './components/WorksAndExpensesView';
 import { AnnouncementsView } from './components/AnnouncementsView';
 import { ChatAndInboxView } from './components/ChatAndInboxView';
 import { AdminCredentialsCard } from './components/AdminCredentialsCard';
+import { AccessKeysModal } from './components/AccessKeysModal';
 import { PaymentStatusIndicator, UnitStatusIndicator, unitTileClasses } from './components/StatusLabel';
 import {
   BulkReminderModal,
@@ -120,6 +124,10 @@ export default function App() {
   const [neighborSearch, setNeighborSearch] = useState('');
   const [neighborFilter, setNeighborFilter] = useState<'all' | 'paid' | 'partial' | 'pending' | 'overdue'>('all');
   const [selectedLot, setSelectedLot] = useState<PortalUnit | null>(null);
+  const [accessKeysModalOpen, setAccessKeysModalOpen] = useState(false);
+  const [freshUnitKey, setFreshUnitKey] = useState<string | null>(null);
+  const [copiedUnitKey, setCopiedUnitKey] = useState(false);
+  const [keyBusy, setKeyBusy] = useState(false);
   const [campaignModalOpen, setCampaignModalOpen] = useState(false);
   const [bulkReminderOpen, setBulkReminderOpen] = useState(false);
   const [declareOpen, setDeclareOpen] = useState(false);
@@ -349,6 +357,8 @@ export default function App() {
 
   const openUnitDrawer = (u: PortalUnit) => {
     setSelectedLot(u);
+    setFreshUnitKey(null);
+    setCopiedUnitKey(false);
     setEditOwner(u.ownerName);
     setEditPhone(u.phone);
     setEditEmail(u.email);
@@ -819,7 +829,14 @@ export default function App() {
                 <div className="space-y-5">
                   <div className="flex flex-wrap items-end justify-between gap-4">
                     <h1 className="text-2xl font-bold text-slate-900">{t.gridTitle}</h1>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAccessKeysModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" /> {lang === 'fr' ? 'Clés d’accès' : 'مفاتيح الدخول'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => exportNeighborsExcel(filteredUnits, activeCampaign ? { ...activeCampaign, createdBy: '' } : null)}
@@ -862,24 +879,42 @@ export default function App() {
                           <th className="py-3 px-4 text-start">#</th>
                           <th className="py-3 px-4 text-start">Voisin</th>
                           <th className="py-3 px-4 text-start">Téléphone</th>
+                          <th className="py-3 px-4 text-start">{lang === 'fr' ? 'Clé d’accès' : 'مفتاح الدخول'}</th>
                           <th className="py-3 px-4 text-start">Statut</th>
                           <th className="py-3 px-4 text-end">Versé</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {filteredUnits.map((item) => (
-                          <tr
-                            key={item.unit.unitId}
-                            onClick={() => openUnitDrawer(units.find((u) => u.lotNumber === item.unit.lotNumber)!)}
-                            className="hover:bg-slate-50 cursor-pointer"
-                          >
-                            <td className="py-3 px-4 font-mono font-semibold tabular-nums">#{item.unit.lotNumber}</td>
-                            <td className="py-3 px-4 font-medium">{item.unit.ownerName}</td>
-                            <td className="py-3 px-4 text-xs text-slate-600 tabular-nums">{item.unit.phone || '—'}</td>
-                            <td className="py-3 px-4"><UnitStatusIndicator status={item.status.status} lang={lang} /></td>
-                            <td className="py-3 px-4 text-end font-semibold tabular-nums">{formatMoney(item.status.amountPaid, currency, lang)}</td>
-                          </tr>
-                        ))}
+                        {filteredUnits.map((item) => {
+                          const rawUnit = units.find((u) => u.lotNumber === item.unit.lotNumber);
+                          const kStatus = rawUnit?.hasPassword
+                            ? 'used'
+                            : rawUnit?.accessKeyStatus || 'none';
+                          return (
+                            <tr
+                              key={item.unit.unitId}
+                              onClick={() => rawUnit && openUnitDrawer(rawUnit)}
+                              className="hover:bg-slate-50 cursor-pointer"
+                            >
+                              <td className="py-3 px-4 font-mono font-semibold tabular-nums">#{item.unit.lotNumber}</td>
+                              <td className="py-3 px-4 font-medium">{item.unit.ownerName}</td>
+                              <td className="py-3 px-4 text-xs text-slate-600 tabular-nums">{item.unit.phone || '—'}</td>
+                              <td className="py-3 px-4 text-xs">
+                                {kStatus === 'used' ? (
+                                  <span className="text-emerald-700 font-medium">{lang === 'fr' ? 'Activé' : 'مفعّل'}</span>
+                                ) : kStatus === 'active' ? (
+                                  <span className="font-mono text-[#0F766E] font-medium">{rawUnit?.accessKeyHint || 'Active'}</span>
+                                ) : kStatus === 'revoked' ? (
+                                  <span className="text-red-700 font-medium">{lang === 'fr' ? 'Révoquée' : 'ملغى'}</span>
+                                ) : (
+                                  <span className="text-slate-400">{lang === 'fr' ? 'Aucune' : 'لا يوجد'}</span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4"><UnitStatusIndicator status={item.status.status} lang={lang} /></td>
+                              <td className="py-3 px-4 text-end font-semibold tabular-nums">{formatMoney(item.status.amountPaid, currency, lang)}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1232,6 +1267,97 @@ export default function App() {
               </form>
             )}
 
+            <div className="space-y-3 border-b border-slate-100 pb-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-[#0F766E]" />
+                  {lang === 'fr' ? 'Clé d’accès locataire' : 'مفتاح الدخول للساكن'}
+                </p>
+                <span className="text-[11px] font-medium text-slate-500">
+                  {selectedLot.hasPassword
+                    ? lang === 'fr' ? 'Compte déjà activé' : 'الحساب مفعّل'
+                    : selectedLot.accessKeyStatus === 'active'
+                    ? `${lang === 'fr' ? 'Active' : 'نشط'} ${selectedLot.accessKeyHint || ''}`
+                    : selectedLot.accessKeyStatus === 'revoked'
+                    ? lang === 'fr' ? 'Révoquée' : 'ملغى'
+                    : lang === 'fr' ? 'Aucune clé' : 'لا يوجد مفتاح'}
+                </span>
+              </div>
+
+              {freshUnitKey && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 bg-teal-50 border border-teal-200 rounded-lg">
+                  <code className="font-mono text-sm font-bold text-[#0F766E] tracking-wider">
+                    {freshUnitKey}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(freshUnitKey).catch(() => {});
+                      setCopiedUnitKey(true);
+                      window.setTimeout(() => setCopiedUnitKey(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0F766E] bg-white border border-teal-200 rounded cursor-pointer"
+                  >
+                    {copiedUnitKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedUnitKey ? (lang === 'fr' ? 'Copiée' : 'تم النسخ') : (lang === 'fr' ? 'Copier' : 'نسخ')}
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={keyBusy}
+                  onClick={async () => {
+                    setKeyBusy(true);
+                    try {
+                      const res = await api.generateAccessKey(selectedLot.lotNumber);
+                      setFreshUnitKey(res.accessKey);
+                      setCopiedUnitKey(false);
+                      setSelectedLot({ ...selectedLot, accessKeyHint: res.keyHint, accessKeyStatus: 'active' });
+                      await refreshState();
+                      showToast(`Clé générée pour Lot #${selectedLot.lotNumber}.`);
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Erreur génération clé.');
+                    } finally {
+                      setKeyBusy(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-60 rounded-lg cursor-pointer"
+                >
+                  {selectedLot.accessKeyStatus === 'active'
+                    ? lang === 'fr' ? 'Régénérer la clé' : 'تجديد المفتاح'
+                    : lang === 'fr' ? 'Générer une clé d’accès' : 'إنشاء مفتاح دخول'}
+                </button>
+                {selectedLot.accessKeyStatus === 'active' && (
+                  <button
+                    type="button"
+                    disabled={keyBusy}
+                    onClick={async () => {
+                      setKeyBusy(true);
+                      try {
+                        await api.revokeAccessKey(selectedLot.lotNumber);
+                        setFreshUnitKey(null);
+                        setSelectedLot({ ...selectedLot, accessKeyStatus: 'revoked' });
+                        await refreshState();
+                        showToast(`Clé révoquée pour Lot #${selectedLot.lotNumber}.`);
+                      } finally {
+                        setKeyBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer"
+                  >
+                    {lang === 'fr' ? 'Révoquer' : 'إلغاء'}
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                {lang === 'fr'
+                  ? 'Remettez cette clé à usage unique au locataire pour qu’il puisse activer son compte.'
+                  : 'أعطِ هذا المفتاح للساكن لتفعيل حسابه لمرة واحدة فقط.'}
+              </p>
+            </div>
+
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1261,6 +1387,15 @@ export default function App() {
             </form>
           </div>
         </div>
+      )}
+
+      {accessKeysModalOpen && isAdmin && (
+        <AccessKeysModal
+          units={units}
+          lang={lang}
+          onClose={() => setAccessKeysModalOpen(false)}
+          onChanged={refreshState}
+        />
       )}
 
       {campaignModalOpen && isAdmin && (

@@ -13,6 +13,7 @@ import {
   computeUnitStatus,
   createId,
   ensureDirectories,
+  generateAccessKey,
   getDb,
   hashPassword,
   safeEqualStrings,
@@ -21,6 +22,7 @@ import {
   saveDb,
   todayIso,
   unitIdFromLot,
+  verifyAccessKey,
   verifyPassword,
   type AnnouncementCategory,
   type ExpenseCategory,
@@ -380,9 +382,14 @@ app.post('/api/auth/tenant/register', (req, res) => {
   const fullName = String(req.body?.fullName || '').trim().slice(0, 120);
   const phone = String(req.body?.phone || '').trim().slice(0, 40);
   const password = String(req.body?.password || '');
+  const accessKey = String(req.body?.accessKey || '').trim();
 
   if (!Number.isFinite(lotNumber) || lotNumber < 1 || lotNumber > 40) {
     res.status(400).json({ error: 'Numéro de lot invalide (1 à 40).' });
+    return;
+  }
+  if (!accessKey) {
+    res.status(400).json({ error: 'Veuillez saisir la clé d’accès remise par l’administration.' });
     return;
   }
   if (password.length < 4) {
@@ -401,12 +408,27 @@ app.post('/api/auth/tenant/register', (req, res) => {
     });
     return;
   }
+  if (!unit.accessKeyHash || unit.accessKeyStatus !== 'active') {
+    res.status(403).json({
+      error: `Aucune clé d’accès active pour le lot #${lotNumber}. Demandez une clé à l’administration.`,
+    });
+    return;
+  }
+  if (!verifyAccessKey(accessKey, unit.accessKeyHash)) {
+    res.status(403).json({
+      error: `Clé d’accès invalide pour le lot #${lotNumber}.`,
+    });
+    return;
+  }
 
+  const now = new Date().toISOString();
   unit.tenantPasswordHash = hashPassword(password);
+  unit.accessKeyStatus = 'used';
+  unit.accessKeyUsedAt = now;
   if (fullName) unit.ownerName = fullName;
   if (phone) unit.phone = phone;
-  unit.updatedAt = new Date().toISOString();
-  addAudit(db, `lot_${lotNumber}`, 'tenant_register', 'unit', unit.unitId, `Activation session locataire Lot #${lotNumber} (${unit.ownerName}).`);
+  unit.updatedAt = now;
+  addAudit(db, `lot_${lotNumber}`, 'tenant_register', 'unit', unit.unitId, `Activation session locataire Lot #${lotNumber} (${unit.ownerName}) avec clé d’accès.`);
   saveDb(db);
 
   const token = signToken({
@@ -536,7 +558,7 @@ app.get('/api/condo/state', requireAuth, (req: AuthedRequest, res) => {
       adminUsername: isEnvAdminConfigured() ? process.env.ADMIN_USERNAME : db.adminCredentials?.username || '',
       envOverrideActive: isEnvAdminConfigured(),
       settings: db.settings,
-      units: db.units.map((u) => ({ ...sanitizeUnitForTenant(u, true), tenantPasswordHash: undefined })),
+      units: db.units.map((u) => sanitizeUnitForTenant(u, true, true)),
       campaigns: db.campaigns,
       unitStatuses: db.unitStatuses,
       payments: db.payments,
@@ -622,7 +644,93 @@ app.patch('/api/condo/units/:lotNumber', requireAdmin, (req: AuthedRequest, res)
   unit.updatedAt = new Date().toISOString();
   addAudit(db, 'admin', 'update_unit', 'unit', unit.unitId, `Mise à jour fiche Lot #${lotNumber} (${unit.ownerName}).`);
   saveDb(db);
-  res.json(sanitizeUnitForTenant(unit, true));
+  res.json(sanitizeUnitForTenant(unit, true, true));
+});
+
+app.post('/api/condo/units/:lotNumber/access-key', requireAdmin, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const lotNumber = Math.floor(Number(req.params.lotNumber));
+  const unit = db.units.find((u) => u.lotNumber === lotNumber);
+  if (!unit) {
+    res.status(404).json({ error: 'Lot introuvable.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const generated = generateAccessKey(lotNumber);
+  unit.accessKeyHash = generated.keyHash;
+  unit.accessKeyHint = generated.keyHint;
+  unit.accessKeyStatus = 'active';
+  unit.accessKeyCreatedAt = now;
+  unit.accessKeyUsedAt = '';
+  unit.updatedAt = now;
+  addAudit(db, 'admin', 'generate_access_key', 'unit', unit.unitId, `Clé d’accès générée pour Lot #${lotNumber} (${generated.keyHint}).`);
+  saveDb(db);
+  broadcastAll({ type: 'condo:updated' });
+  res.json({
+    unitId: unit.unitId,
+    lotNumber: unit.lotNumber,
+    ownerName: unit.ownerName,
+    accessKey: generated.plainKey,
+    keyHint: generated.keyHint,
+    status: 'active',
+    createdAt: now,
+  });
+});
+
+app.delete('/api/condo/units/:lotNumber/access-key', requireAdmin, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const lotNumber = Math.floor(Number(req.params.lotNumber));
+  const unit = db.units.find((u) => u.lotNumber === lotNumber);
+  if (!unit) {
+    res.status(404).json({ error: 'Lot introuvable.' });
+    return;
+  }
+  unit.accessKeyHash = null;
+  unit.accessKeyStatus = 'revoked';
+  unit.updatedAt = new Date().toISOString();
+  addAudit(db, 'admin', 'revoke_access_key', 'unit', unit.unitId, `Clé d’accès révoquée pour Lot #${lotNumber}.`);
+  saveDb(db);
+  broadcastAll({ type: 'condo:updated' });
+  res.json({ ok: true });
+});
+
+app.post('/api/condo/access-keys/generate-batch', requireAdmin, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const forceAll = Boolean(req.body?.forceAll);
+  const now = new Date().toISOString();
+  const generatedList = [];
+  for (const unit of db.units) {
+    if (!forceAll && (unit.tenantPasswordHash || unit.accessKeyStatus === 'active')) {
+      continue;
+    }
+    const generated = generateAccessKey(unit.lotNumber);
+    unit.accessKeyHash = generated.keyHash;
+    unit.accessKeyHint = generated.keyHint;
+    unit.accessKeyStatus = 'active';
+    unit.accessKeyCreatedAt = now;
+    unit.accessKeyUsedAt = '';
+    unit.updatedAt = now;
+    generatedList.push({
+      unitId: unit.unitId,
+      lotNumber: unit.lotNumber,
+      ownerName: unit.ownerName,
+      accessKey: generated.plainKey,
+      keyHint: generated.keyHint,
+      status: 'active',
+      createdAt: now,
+    });
+  }
+  addAudit(
+    db,
+    'admin',
+    'generate_access_keys_batch',
+    'unit',
+    'batch',
+    `Génération groupée de ${generatedList.length} clé(s) d’accès locataire.`
+  );
+  saveDb(db);
+  broadcastAll({ type: 'condo:updated' });
+  res.json({ keys: generatedList });
 });
 
 app.post('/api/condo/units/:lotNumber/reset-password', requireAdmin, (req: AuthedRequest, res) => {

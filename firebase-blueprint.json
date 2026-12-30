@@ -309,6 +309,14 @@
     "/portalAuditLogs/{logId}": {
       "schema": "PortalAuditLog",
       "description": "Journal d'audit immuable du portail."
+    },
+    "/portalAccessKeys/{unitId}": {
+      "schema": "PortalAccessKey",
+      "description": "Statut des clés d'accès locataire par lot (#1-#40), réservé à l'administration."
+    },
+    "/portalKeyClaims/{keyHash}": {
+      "schema": "PortalKeyClaim",
+      "description": "Empreinte SHA-256 des clés d'accès à usage unique pour validation atomique."
     }
   }
 }

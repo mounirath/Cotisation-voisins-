@@ -1,6 +1,7 @@
 import { firebasePortalApi } from './firebasePortalClient';
 import type {
   ChatAttachment,
+  GeneratedAccessKey,
   InboxContact,
   OnlineUser,
   PortalAnnouncement,
@@ -125,7 +126,13 @@ export const api = {
           body: JSON.stringify({ currentPassword, newUsername, newPassword }),
         }),
 
-  tenantRegister: (payload: { lotNumber: number; fullName: string; phone: string; password: string }) =>
+  tenantRegister: (payload: {
+    lotNumber: number;
+    fullName: string;
+    phone: string;
+    password: string;
+    accessKey: string;
+  }) =>
     backendMode === 'firebase'
       ? firebasePortalApi.tenantRegister(payload)
       : apiRequest<{ token: string; user: PortalUser }>('/api/auth/tenant/register', {
@@ -181,6 +188,28 @@ export const api = {
       : apiRequest<{ ok: boolean }>(`/api/condo/units/${lotNumber}/reset-password`, {
           method: 'POST',
           body: JSON.stringify({ newPassword }),
+        }),
+
+  generateAccessKey: (lotNumber: number) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.generateAccessKey(lotNumber)
+      : apiRequest<GeneratedAccessKey>(`/api/condo/units/${lotNumber}/access-key`, {
+          method: 'POST',
+        }),
+
+  revokeAccessKey: (lotNumber: number) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.revokeAccessKey(lotNumber)
+      : apiRequest<{ ok: boolean }>(`/api/condo/units/${lotNumber}/access-key`, {
+          method: 'DELETE',
+        }),
+
+  generateAccessKeysBatch: (forceAll = false) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.generateAccessKeysBatch(forceAll)
+      : apiRequest<{ keys: GeneratedAccessKey[] }>('/api/condo/access-keys/generate-batch', {
+          method: 'POST',
+          body: JSON.stringify({ forceAll }),
         }),
 
   createCampaign: (payload: {

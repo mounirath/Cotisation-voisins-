@@ -46,6 +46,7 @@ export function PortalAuthScreen({
   const [lotNumber, setLotNumber] = useState(1);
   const [tenantName, setTenantName] = useState('');
   const [tenantPhone, setTenantPhone] = useState('');
+  const [tenantAccessKey, setTenantAccessKey] = useState('');
   const [tenantPassword, setTenantPassword] = useState('');
 
   const [busy, setBusy] = useState(false);
@@ -96,6 +97,7 @@ export function PortalAuthScreen({
               lotNumber,
               fullName: tenantName,
               phone: tenantPhone,
+              accessKey: tenantAccessKey,
               password: tenantPassword,
             })
           : await api.tenantLogin(lotNumber, tenantPassword);
@@ -400,24 +402,39 @@ export function PortalAuthScreen({
                 </label>
 
                 {tenantMode === 'register' && (
-                  <div className="grid sm:grid-cols-2 gap-3">
+                  <div className="space-y-3">
                     <label className="block text-xs font-medium text-slate-700">
-                      {lang === 'fr' ? 'Votre nom' : 'الاسم'}
+                      {lang === 'fr'
+                        ? 'Clé d’accès remise par l’administration'
+                        : 'مفتاح الدخول المسلّم من الإدارة'}
                       <input
-                        value={tenantName}
-                        onChange={(e) => setTenantName(e.target.value)}
-                        placeholder={lang === 'fr' ? 'Nom & prénom' : 'الاسم الكامل'}
-                        className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                        required
+                        value={tenantAccessKey}
+                        onChange={(e) => setTenantAccessKey(e.target.value.toUpperCase())}
+                        placeholder={`B54-${String(lotNumber).padStart(2, '0')}-XXXXXXXX`}
+                        dir="ltr"
+                        className="mt-1 w-full px-3 py-2.5 text-sm font-mono uppercase tracking-wider border border-teal-300 bg-teal-50/40 rounded-lg focus:outline-none focus:border-teal-700"
                       />
                     </label>
-                    <label className="block text-xs font-medium text-slate-700">
-                      {lang === 'fr' ? 'Téléphone' : 'الهاتف'}
-                      <input
-                        value={tenantPhone}
-                        onChange={(e) => setTenantPhone(e.target.value)}
-                        className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:border-teal-600"
-                      />
-                    </label>
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <label className="block text-xs font-medium text-slate-700">
+                        {lang === 'fr' ? 'Votre nom' : 'الاسم'}
+                        <input
+                          value={tenantName}
+                          onChange={(e) => setTenantName(e.target.value)}
+                          placeholder={lang === 'fr' ? 'Nom & prénom' : 'الاسم الكامل'}
+                          className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                        />
+                      </label>
+                      <label className="block text-xs font-medium text-slate-700">
+                        {lang === 'fr' ? 'Téléphone' : 'الهاتف'}
+                        <input
+                          value={tenantPhone}
+                          onChange={(e) => setTenantPhone(e.target.value)}
+                          className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:border-teal-600"
+                        />
+                      </label>
+                    </div>
                   </div>
                 )}
 

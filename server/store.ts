@@ -23,6 +23,11 @@ export interface ServerUnit {
   floor: string;
   surfaceM2: number;
   tenantPasswordHash?: PasswordHash | null;
+  accessKeyHash?: string | null;
+  accessKeyHint?: string;
+  accessKeyStatus?: 'none' | 'active' | 'used' | 'revoked';
+  accessKeyCreatedAt?: string;
+  accessKeyUsedAt?: string;
   updatedAt: string;
 }
 
@@ -602,8 +607,41 @@ export function addAudit(
   }
 }
 
-export function sanitizeUnitForTenant(unit: ServerUnit, isSelf: boolean) {
+const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function normalizeAccessKey(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+export function generateAccessKey(lotNumber: number): { plainKey: string; keyHash: string; keyHint: string } {
+  const bytes = crypto.randomBytes(8);
+  let code = '';
+  for (let i = 0; i < 8; i++) {
+    code += KEY_ALPHABET[bytes[i] % KEY_ALPHABET.length];
+  }
+  const lotStr = String(lotNumber).padStart(2, '0');
+  const plainKey = `B54-${lotStr}-${code}`;
   return {
+    plainKey,
+    keyHash: hashAccessKey(plainKey),
+    keyHint: `••••${code.slice(-4)}`,
+  };
+}
+
+export function hashAccessKey(rawKey: string): string {
+  return crypto.createHash('sha256').update(normalizeAccessKey(rawKey)).digest('hex');
+}
+
+export function verifyAccessKey(rawKey: string, storedHash?: string | null): boolean {
+  if (!rawKey || !storedHash) return false;
+  const computed = Buffer.from(hashAccessKey(rawKey), 'hex');
+  const expected = Buffer.from(storedHash, 'hex');
+  if (computed.length !== expected.length) return false;
+  return crypto.timingSafeEqual(computed, expected);
+}
+
+export function sanitizeUnitForTenant(unit: ServerUnit, isSelf: boolean, isAdmin = false) {
+  const base = {
     unitId: unit.unitId,
     lotNumber: unit.lotNumber,
     building: unit.building,
@@ -614,6 +652,16 @@ export function sanitizeUnitForTenant(unit: ServerUnit, isSelf: boolean) {
     surfaceM2: isSelf ? unit.surfaceM2 : 0,
     hasPassword: Boolean(unit.tenantPasswordHash),
   };
+  if (isAdmin) {
+    return {
+      ...base,
+      accessKeyHint: unit.accessKeyHint || '',
+      accessKeyStatus: unit.accessKeyStatus || (unit.accessKeyHash ? 'active' : 'none'),
+      accessKeyCreatedAt: unit.accessKeyCreatedAt || '',
+      accessKeyUsedAt: unit.accessKeyUsedAt || '',
+    };
+  }
+  return base;
 }
 
 export function computeUnitStatus(

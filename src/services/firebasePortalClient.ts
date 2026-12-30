@@ -83,6 +83,36 @@ function tsToIso(val: unknown): string {
   return new Date().toISOString();
 }
 
+const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function normalizeAccessKey(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+async function sha256Hex(raw: string): Promise<string> {
+  const bytes = new TextEncoder().encode(normalizeAccessKey(raw));
+  const buf = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function buildAccessKey(lotNumber: number): Promise<{ plainKey: string; keyHash: string; keyHint: string }> {
+  const rnd = new Uint8Array(8);
+  crypto.getRandomValues(rnd);
+  let code = '';
+  for (let i = 0; i < 8; i++) {
+    code += KEY_ALPHABET[rnd[i] % KEY_ALPHABET.length];
+  }
+  const plainKey = `B54-${padLot(lotNumber)}-${code}`;
+  const keyHash = await sha256Hex(plainKey);
+  return {
+    plainKey,
+    keyHash,
+    keyHint: `••••${code.slice(-4)}`,
+  };
+}
+
 function safeHttpsUrl(raw?: string | null): string {
   if (!raw) return '';
   try {
@@ -395,27 +425,62 @@ export const firebasePortalApi = {
     }
   },
 
-  tenantRegister: async (payload: { lotNumber: number; fullName: string; phone: string; password: string }) => {
+  tenantRegister: async (payload: {
+    lotNumber: number;
+    fullName: string;
+    phone: string;
+    password: string;
+    accessKey: string;
+  }) => {
+    const lot = Math.max(1, Math.min(40, Math.floor(payload.lotNumber)));
+    const unitId = unitIdFromLot(lot);
+    const email = tenantEmailFromLot(lot);
+    const fullName = payload.fullName.trim().slice(0, 120) || `Voisin Lot #${lot}`;
+    const rawKey = payload.accessKey.trim();
+    if (!rawKey) {
+      throw new Error('Veuillez saisir la clé d’accès remise par l’administration.');
+    }
+    const keyHash = await sha256Hex(rawKey);
+    let createdUser: import('firebase/auth').User | null = null;
     try {
-      const lot = Math.max(1, Math.min(40, Math.floor(payload.lotNumber)));
-      const unitId = unitIdFromLot(lot);
-      const email = tenantEmailFromLot(lot);
-      const fullName = payload.fullName.trim().slice(0, 120) || `Voisin Lot #${lot}`;
       const cred = await createUserWithEmailAndPassword(auth, email, payload.password);
-      await setDoc(doc(db, 'portalTenants', cred.user.uid), {
+      createdUser = cred.user;
+      const claimRef = doc(db, 'portalKeyClaims', keyHash);
+      const claimSnap = await getDoc(claimRef);
+      if (!claimSnap.exists()) {
+        throw new Error(`Clé d’accès invalide pour le lot #${lot}.`);
+      }
+      const claimData = claimSnap.data() as { unitId?: string; status?: string };
+      if (claimData.unitId !== unitId) {
+        throw new Error(`Cette clé d’accès n’appartient pas au lot #${lot}.`);
+      }
+      if (claimData.status !== 'active') {
+        throw new Error(`Cette clé d’accès a déjà été utilisée ou révoquée.`);
+      }
+
+      const batch = writeBatch(db);
+      const now = serverTimestamp();
+      batch.set(doc(db, 'portalTenants', cred.user.uid), {
         uid: cred.user.uid,
         unitId,
         lotNumber: lot,
         fullName,
         email,
-        createdAt: serverTimestamp(),
+        keyHash,
+        createdAt: now,
       });
-      await updateDoc(doc(db, 'portalUnits', unitId), {
+      batch.update(claimRef, {
+        status: 'used',
+        usedAt: now,
+      });
+      batch.update(doc(db, 'portalUnits', unitId), {
         ownerName: fullName,
         phone: payload.phone.trim().slice(0, 40),
         hasPassword: true,
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+        updatedAt: now,
+      });
+      await batch.commit();
+
       const user: PortalUser = {
         id: unitId,
         role: 'tenant',
@@ -426,6 +491,10 @@ export const firebasePortalApi = {
       const token = await cred.user.getIdToken();
       return { token, user };
     } catch (err) {
+      if (createdUser) {
+        await createdUser.delete().catch(() => {});
+        await signOut(auth).catch(() => {});
+      }
       throw mapAuthError(err);
     }
   },
@@ -553,18 +622,29 @@ export const firebasePortalApi = {
     const activeCamp = campaigns.find((c) => c.status === 'active') || campaigns[0];
 
     if (isAdmin) {
-      const [unitsSnap, statusesSnap, paymentsSnap, logsSnap, inboxInSnap] = await Promise.all([
+      const [unitsSnap, statusesSnap, paymentsSnap, logsSnap, inboxInSnap, keysSnap] = await Promise.all([
         getDocs(query(collection(db, 'portalUnits'), orderBy('lotNumber', 'asc'), limit(40))),
         getDocs(query(collection(db, 'portalUnitStatuses'), limit(400))),
         getDocs(query(collection(db, 'portalPayments'), orderBy('createdAt', 'desc'), limit(200))),
         getDocs(query(collection(db, 'portalAuditLogs'), orderBy('createdAt', 'desc'), limit(80))),
         getDocs(query(collection(db, 'portalInbox'), where('recipientId', '==', 'admin'), limit(200))),
+        getDocs(query(collection(db, 'portalAccessKeys'), limit(40))),
       ]);
+
+      const keyMap = new Map<string, Record<string, unknown>>();
+      for (const kd of keysSnap.docs) {
+        keyMap.set(kd.id, kd.data());
+      }
 
       const units: PortalUnit[] = unitsSnap.docs.map((d) => {
         const x = d.data();
+        const uid = String(x.unitId);
+        const hasPassword = Boolean(x.hasPassword);
+        const k = keyMap.get(uid);
+        const rawStatus = String(k?.status || 'none') as 'none' | 'active' | 'used' | 'revoked';
+        const effectiveStatus = hasPassword && rawStatus === 'active' ? 'used' : rawStatus;
         return {
-          unitId: String(x.unitId),
+          unitId: uid,
           lotNumber: Number(x.lotNumber),
           ownerName: String(x.ownerName),
           email: String(x.email || ''),
@@ -572,7 +652,11 @@ export const firebasePortalApi = {
           building: String(x.building || ''),
           floor: String(x.floor || ''),
           surfaceM2: Number(x.surfaceM2 || 0),
-          hasPassword: Boolean(x.hasPassword),
+          hasPassword,
+          accessKeyHint: String(k?.keyHint || ''),
+          accessKeyStatus: effectiveStatus,
+          accessKeyCreatedAt: k?.createdAt ? tsToIso(k.createdAt) : '',
+          accessKeyUsedAt: k?.usedAt ? tsToIso(k.usedAt) : '',
         };
       });
 
@@ -800,6 +884,128 @@ export const firebasePortalApi = {
     throw new Error(
       'Sur Firebase, la réinitialisation du mot de passe d’un locataire se fait depuis la console Firebase (Authentication).'
     );
+  },
+
+  generateAccessKey: async (lotNumber: number) => {
+    const lot = Math.max(1, Math.min(40, Math.floor(lotNumber)));
+    const unitId = unitIdFromLot(lot);
+    const { plainKey, keyHash, keyHint } = await buildAccessKey(lot);
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+
+    const prevKeySnap = await getDoc(doc(db, 'portalAccessKeys', unitId));
+    if (prevKeySnap.exists()) {
+      const prevHash = String(prevKeySnap.data().keyHash || '');
+      if (prevHash) {
+        batch.update(doc(db, 'portalKeyClaims', prevHash), { status: 'revoked' });
+      }
+    }
+
+    batch.set(doc(db, 'portalAccessKeys', unitId), {
+      unitId,
+      lotNumber: lot,
+      keyHash,
+      keyHint,
+      status: 'active',
+      createdAt: now,
+    });
+    batch.set(doc(db, 'portalKeyClaims', keyHash), {
+      keyHash,
+      unitId,
+      lotNumber: lot,
+      status: 'active',
+      createdAt: now,
+    });
+    await batch.commit();
+    await addAudit('generate_access_key', 'unit', unitId, `Clé d’accès générée pour Lot #${lot} (${keyHint}).`);
+    return {
+      unitId,
+      lotNumber: lot,
+      accessKey: plainKey,
+      keyHint,
+      status: 'active' as const,
+      createdAt: new Date().toISOString(),
+    };
+  },
+
+  revokeAccessKey: async (lotNumber: number) => {
+    const lot = Math.max(1, Math.min(40, Math.floor(lotNumber)));
+    const unitId = unitIdFromLot(lot);
+    const prevKeySnap = await getDoc(doc(db, 'portalAccessKeys', unitId));
+    if (!prevKeySnap.exists()) return { ok: true };
+    const prev = prevKeySnap.data();
+    const prevHash = String(prev.keyHash || '');
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'portalAccessKeys', unitId), { status: 'revoked' });
+    if (prevHash) {
+      batch.update(doc(db, 'portalKeyClaims', prevHash), { status: 'revoked' });
+    }
+    await batch.commit();
+    await addAudit('revoke_access_key', 'unit', unitId, `Clé d’accès révoquée pour Lot #${lot}.`);
+    return { ok: true };
+  },
+
+  generateAccessKeysBatch: async (forceAll = false) => {
+    const [unitsSnap, keysSnap] = await Promise.all([
+      getDocs(query(collection(db, 'portalUnits'), orderBy('lotNumber', 'asc'), limit(40))),
+      getDocs(query(collection(db, 'portalAccessKeys'), limit(40))),
+    ]);
+    const keyMap = new Map<string, Record<string, unknown>>();
+    for (const kd of keysSnap.docs) keyMap.set(kd.id, kd.data());
+
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+    const isoNow = new Date().toISOString();
+    const generatedList = [];
+
+    for (const ud of unitsSnap.docs) {
+      const u = ud.data();
+      const unitId = String(u.unitId);
+      const lotNumber = Number(u.lotNumber);
+      const existingKey = keyMap.get(unitId);
+      if (!forceAll && (Boolean(u.hasPassword) || existingKey?.status === 'active')) {
+        continue;
+      }
+      if (existingKey?.keyHash) {
+        batch.update(doc(db, 'portalKeyClaims', String(existingKey.keyHash)), { status: 'revoked' });
+      }
+      const { plainKey, keyHash, keyHint } = await buildAccessKey(lotNumber);
+      batch.set(doc(db, 'portalAccessKeys', unitId), {
+        unitId,
+        lotNumber,
+        keyHash,
+        keyHint,
+        status: 'active',
+        createdAt: now,
+      });
+      batch.set(doc(db, 'portalKeyClaims', keyHash), {
+        keyHash,
+        unitId,
+        lotNumber,
+        status: 'active',
+        createdAt: now,
+      });
+      generatedList.push({
+        unitId,
+        lotNumber,
+        ownerName: String(u.ownerName || `Voisin Lot #${lotNumber}`),
+        accessKey: plainKey,
+        keyHint,
+        status: 'active' as const,
+        createdAt: isoNow,
+      });
+    }
+
+    if (generatedList.length > 0) {
+      await batch.commit();
+      await addAudit(
+        'generate_access_keys_batch',
+        'unit',
+        'batch',
+        `Génération groupée de ${generatedList.length} clé(s) d’accès locataire.`
+      );
+    }
+    return { keys: generatedList };
   },
 
   createCampaign: async (payload: {

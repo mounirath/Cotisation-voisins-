@@ -29,6 +29,18 @@ export interface PortalSettings {
   updatedAt: string;
 }
 
+export type AccessKeyStatus = 'none' | 'active' | 'used' | 'revoked';
+
+export interface GeneratedAccessKey {
+  unitId: string;
+  lotNumber: number;
+  ownerName?: string;
+  accessKey: string;
+  keyHint: string;
+  status: AccessKeyStatus;
+  createdAt: string;
+}
+
 export interface PortalUnit {
   unitId: string;
   lotNumber: number;
@@ -39,6 +51,10 @@ export interface PortalUnit {
   floor: string;
   surfaceM2: number;
   hasPassword?: boolean;
+  accessKeyHint?: string;
+  accessKeyStatus?: AccessKeyStatus;
+  accessKeyCreatedAt?: string;
+  accessKeyUsedAt?: string;
 }
 
 export interface PortalCampaign {
