@@ -1301,13 +1301,31 @@ app.patch('/api/condo/announcements/:id', requireAdmin, (req: AuthedRequest, res
     return;
   }
   const b = req.body || {};
-  if (b.title !== undefined) ann.title = String(b.title).trim().slice(0, 180) || ann.title;
-  if (b.content !== undefined) ann.content = String(b.content).trim().slice(0, 2000);
-  if (b.category !== undefined) ann.category = b.category as AnnouncementCategory;
+  const allowedCategories: AnnouncementCategory[] = ['travaux', 'reunion', 'securite', 'entretien', 'information'];
+  if (b.title !== undefined) {
+    const cleanTitle = String(b.title).trim().slice(0, 180);
+    if (!cleanTitle) {
+      res.status(400).json({ error: 'Le titre ne peut pas être vide.' });
+      return;
+    }
+    ann.title = cleanTitle;
+  }
+  if (b.content !== undefined) {
+    const cleanContent = String(b.content).trim().slice(0, 2000);
+    if (!cleanContent) {
+      res.status(400).json({ error: 'Le contenu ne peut pas être vide.' });
+      return;
+    }
+    ann.content = cleanContent;
+  }
+  if (b.category !== undefined && allowedCategories.includes(b.category as AnnouncementCategory)) {
+    ann.category = b.category as AnnouncementCategory;
+  }
   if (b.pinned !== undefined) ann.pinned = Boolean(b.pinned);
   if (b.linkUrl !== undefined) ann.linkUrl = safeExternalUrl(b.linkUrl);
   if (b.imageUrl !== undefined) ann.imageUrl = safeExternalUrl(b.imageUrl);
   ann.updatedAt = new Date().toISOString();
+  addAudit(db, 'admin', 'update_announcement', 'announcement', ann.announcementId, `Annonce modifiée : ${ann.title}`);
   saveDb(db);
   broadcastAll({ type: 'condo:updated' });
   res.json(ann);
@@ -1320,7 +1338,8 @@ app.delete('/api/condo/announcements/:id', requireAdmin, (req: AuthedRequest, re
     res.status(404).json({ error: 'Annonce introuvable.' });
     return;
   }
-  db.announcements.splice(idx, 1);
+  const [removed] = db.announcements.splice(idx, 1);
+  addAudit(db, 'admin', 'delete_announcement', 'announcement', removed.announcementId, `Annonce supprimée : ${removed.title}`);
   saveDb(db);
   broadcastAll({ type: 'condo:updated' });
   res.json({ ok: true });

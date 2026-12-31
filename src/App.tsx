@@ -1671,6 +1671,11 @@ export default function App() {
                     await refreshState();
                     showToast(lang === 'fr' ? 'Annonce publiée.' : 'تم نشر الإعلان.');
                   }}
+                  onUpdate={async (id, payload) => {
+                    await api.updateAnnouncement(id, payload);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Annonce mise à jour.' : 'تم تحديث الإعلان.');
+                  }}
                   onTogglePin={async (ann) => {
                     await api.updateAnnouncement(ann.announcementId, { pinned: !ann.pinned });
                     await refreshState();

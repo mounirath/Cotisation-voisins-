@@ -1673,16 +1673,23 @@ export const firebasePortalApi = {
   },
 
   createAnnouncement: async (payload: Partial<PortalAnnouncement>) => {
+    const allowedCategories: AnnouncementCategory[] = ['travaux', 'reunion', 'securite', 'entretien', 'information'];
+    const title = String(payload.title || '').trim().slice(0, 180);
+    const content = String(payload.content || '').trim().slice(0, 2000);
+    if (!title || !content) throw new Error('Titre et contenu requis.');
+    const category = allowedCategories.includes(payload.category as AnnouncementCategory)
+      ? (payload.category as AnnouncementCategory)
+      : 'information';
     const announcementId = createId('ann');
     const data = {
       announcementId,
-      title: String(payload.title || '').trim().slice(0, 180),
-      content: String(payload.content || '').trim().slice(0, 2000),
-      category: (payload.category || 'information') as AnnouncementCategory,
+      title,
+      content,
+      category,
       pinned: Boolean(payload.pinned),
       linkUrl: safeHttpsUrl(payload.linkUrl),
       imageUrl: safeHttpsUrl(payload.imageUrl),
-      authorName: activePortalUser?.name || 'Administration',
+      authorName: String(activePortalUser?.name || 'Administration').slice(0, 120),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -1693,28 +1700,39 @@ export const firebasePortalApi = {
   },
 
   updateAnnouncement: async (id: string, patch: Partial<PortalAnnouncement>) => {
+    const allowedCategories: AnnouncementCategory[] = ['travaux', 'reunion', 'securite', 'entretien', 'information'];
     const ref = doc(db, 'portalAnnouncements', id);
     const snap = await getDoc(ref);
     if (!snap.exists()) throw new Error('Annonce introuvable.');
     const curr = snap.data();
+    const title = String(patch.title !== undefined ? patch.title : curr.title).trim().slice(0, 180);
+    const content = String(patch.content !== undefined ? patch.content : curr.content).trim().slice(0, 2000);
+    if (!title || !content) throw new Error('Titre et contenu requis.');
+    const candidateCategory = (patch.category ?? curr.category ?? 'information') as AnnouncementCategory;
+    const category = allowedCategories.includes(candidateCategory) ? candidateCategory : 'information';
     const next = {
       announcementId: id,
-      title: String(patch.title ?? curr.title).trim().slice(0, 180),
-      content: String(patch.content ?? curr.content).trim().slice(0, 2000),
-      category: (patch.category ?? curr.category ?? 'information') as AnnouncementCategory,
+      title,
+      content,
+      category,
       pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : Boolean(curr.pinned),
       linkUrl: patch.linkUrl !== undefined ? safeHttpsUrl(patch.linkUrl) : String(curr.linkUrl || ''),
       imageUrl: patch.imageUrl !== undefined ? safeHttpsUrl(patch.imageUrl) : String(curr.imageUrl || ''),
-      authorName: String(curr.authorName || 'Administration'),
+      authorName: String(curr.authorName || 'Administration').slice(0, 120),
       createdAt: curr.createdAt,
       updatedAt: serverTimestamp(),
     };
     await setDoc(ref, next);
+    await addAudit('update_announcement', 'announcement', id, `Annonce modifiée : ${next.title}`);
     return { ...next, createdAt: tsToIso(curr.createdAt), updatedAt: new Date().toISOString() } as PortalAnnouncement;
   },
 
   deleteAnnouncement: async (id: string) => {
-    await deleteDoc(doc(db, 'portalAnnouncements', id));
+    const ref = doc(db, 'portalAnnouncements', id);
+    const snap = await getDoc(ref);
+    const title = snap.exists() ? String(snap.data().title || id) : id;
+    await deleteDoc(ref);
+    await addAudit('delete_announcement', 'announcement', id, `Annonce supprimée : ${title}`);
     return { ok: true };
   },
 
