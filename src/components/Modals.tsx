@@ -622,12 +622,21 @@ export function CampaignModal({
   defaultAmount,
   currency,
   lang,
+  initialCampaign,
   onClose,
   onSubmit,
 }: {
   defaultAmount: number;
   currency: string;
   lang: LangCode;
+  initialCampaign?: {
+    campaignId: string;
+    title: string;
+    description: string;
+    amountPerUnit: number;
+    dueDate: string;
+    status: 'active' | 'closed' | 'draft';
+  } | null;
   onClose: () => void;
   onSubmit: (payload: {
     title: string;
@@ -635,41 +644,74 @@ export function CampaignModal({
     amountPerUnit: number;
     dueDate: string;
     makeActive: boolean;
+    status?: 'active' | 'closed' | 'draft';
   }) => Promise<void>;
 }) {
   const t = DICTIONARY[lang];
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [amountPerUnit, setAmountPerUnit] = useState(String(defaultAmount || 5000));
-  const [dueDate, setDueDate] = useState(todayIsoDate());
+  const isEditing = Boolean(initialCampaign);
+  const [title, setTitle] = useState(initialCampaign?.title || '');
+  const [description, setDescription] = useState(initialCampaign?.description || '');
+  const [amountPerUnit, setAmountPerUnit] = useState(
+    String(initialCampaign?.amountPerUnit || defaultAmount || 5000)
+  );
+  const [dueDate, setDueDate] = useState(initialCampaign?.dueDate || todayIsoDate());
   const [makeActive, setMakeActive] = useState(true);
+  const [status, setStatus] = useState<'active' | 'closed' | 'draft'>(
+    initialCampaign?.status || 'active'
+  );
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   return (
-    <ModalShell title={t.createCampaign} onClose={onClose}>
+    <ModalShell
+      title={
+        isEditing
+          ? lang === 'fr'
+            ? 'Modifier l’appel de fonds'
+            : 'تعديل طلب المساهمة'
+          : t.createCampaign
+      }
+      onClose={onClose}
+    >
       <form
         onSubmit={async (e) => {
           e.preventDefault();
           setSaving(true);
+          setError(null);
           try {
             await onSubmit({
-              title,
-              description,
+              title: title.trim(),
+              description: description.trim(),
               amountPerUnit: Number(amountPerUnit),
               dueDate,
-              makeActive,
+              makeActive: isEditing ? status === 'active' : makeActive,
+              status: isEditing ? status : undefined,
             });
             onClose();
+          } catch (err) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : lang === 'fr'
+                ? 'Erreur lors de l’enregistrement.'
+                : 'حدث خطأ أثناء الحفظ.'
+            );
           } finally {
             setSaving(false);
           }
         }}
         className="space-y-4"
       >
+        {error && (
+          <div className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg">
+            {error}
+          </div>
+        )}
         <label className="block text-xs font-medium text-slate-700">
           {lang === 'fr' ? 'Objet de la campagne *' : 'عنوان طلب المساهمة *'}
           <input
             required
+            minLength={2}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={lang === 'fr' ? 'Ex. Cotisation Trimestrielle — T1 2027' : 'مثال: اشتراك الثلاثي الأول 2027'}
@@ -708,17 +750,32 @@ export function CampaignModal({
             className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
           />
         </label>
-        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={makeActive}
-            onChange={(e) => setMakeActive(e.target.checked)}
-            className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-          />
-          {lang === 'fr'
-            ? 'Définir comme appel de fonds actif et notifier les voisins'
-            : 'تفعيل كطلب مساهمة نشط وإشعار الجيران'}
-        </label>
+        {isEditing ? (
+          <label className="block text-xs font-medium text-slate-700">
+            {lang === 'fr' ? 'Statut de l’appel de fonds' : 'حالة طلب المساهمة'}
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as 'active' | 'closed' | 'draft')}
+              className="mt-1 w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+            >
+              <option value="active">{lang === 'fr' ? 'Active' : 'نشطة'}</option>
+              <option value="draft">{lang === 'fr' ? 'Brouillon' : 'مسودة'}</option>
+              <option value="closed">{lang === 'fr' ? 'Clôturée' : 'مغلقة'}</option>
+            </select>
+          </label>
+        ) : (
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={makeActive}
+              onChange={(e) => setMakeActive(e.target.checked)}
+              className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+            />
+            {lang === 'fr'
+              ? 'Définir comme appel de fonds actif et notifier les voisins'
+              : 'تفعيل كطلب مساهمة نشط وإشعار الجيران'}
+          </label>
+        )}
         <div className="pt-2 flex justify-end gap-2">
           <button
             type="button"
@@ -732,7 +789,7 @@ export function CampaignModal({
             disabled={saving}
             className="px-4 py-2 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-60 rounded-lg cursor-pointer"
           >
-            {saving ? '...' : t.confirm}
+            {saving ? '...' : isEditing ? t.save : t.confirm}
           </button>
         </div>
       </form>

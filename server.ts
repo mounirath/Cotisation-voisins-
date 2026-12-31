@@ -976,6 +976,106 @@ app.post('/api/condo/campaigns', requireAdmin, (req: AuthedRequest, res) => {
   res.status(201).json(camp);
 });
 
+app.patch('/api/condo/campaigns/:campaignId', requireAdmin, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const camp = db.campaigns.find((c) => c.campaignId === req.params.campaignId);
+  if (!camp) {
+    res.status(404).json({ error: 'Appel de fonds introuvable.' });
+    return;
+  }
+
+  const nextTitle =
+    req.body?.title !== undefined ? String(req.body.title).trim().slice(0, 160) : camp.title;
+  const nextDesc =
+    req.body?.description !== undefined
+      ? String(req.body.description).trim().slice(0, 1000)
+      : camp.description;
+  const nextAmount =
+    req.body?.amountPerUnit !== undefined
+      ? Math.max(1, Number(req.body.amountPerUnit) || camp.amountPerUnit)
+      : camp.amountPerUnit;
+  const nextDueDate =
+    req.body?.dueDate !== undefined ? String(req.body.dueDate || camp.dueDate) : camp.dueDate;
+  const rawStatus = req.body?.status;
+  const nextStatus =
+    rawStatus === 'active' || rawStatus === 'closed' || rawStatus === 'draft'
+      ? (rawStatus as 'active' | 'closed' | 'draft')
+      : camp.status;
+
+  if (nextTitle.length < 2) {
+    res.status(400).json({ error: 'Titre requis (min. 2 caractères).' });
+    return;
+  }
+
+  if (nextStatus === 'active') {
+    for (const c of db.campaigns) {
+      if (c.campaignId !== camp.campaignId && c.status === 'active') c.status = 'closed';
+    }
+  }
+
+  const amountChanged = nextAmount !== camp.amountPerUnit;
+  const dueDateChanged = nextDueDate !== camp.dueDate;
+
+  camp.title = nextTitle;
+  camp.description = nextDesc;
+  camp.amountPerUnit = nextAmount;
+  camp.dueDate = nextDueDate;
+  camp.status = nextStatus;
+
+  if (amountChanged || dueDateChanged) {
+    for (const st of db.unitStatuses) {
+      if (st.campaignId === camp.campaignId) {
+        if (amountChanged) st.amountDue = nextAmount;
+        st.status = computeUnitStatus(st.amountPaid, st.amountDue, nextDueDate);
+      }
+    }
+  }
+
+  addAudit(
+    db,
+    'admin',
+    'update_campaign',
+    'campaign',
+    camp.campaignId,
+    `Modification appel de fonds : ${camp.title}`,
+    camp.amountPerUnit * 40
+  );
+  saveDb(db);
+  broadcastAll({ type: 'condo:updated' });
+  res.json(camp);
+});
+
+app.delete('/api/condo/campaigns/:campaignId', requireAdmin, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const idx = db.campaigns.findIndex((c) => c.campaignId === req.params.campaignId);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Appel de fonds introuvable.' });
+    return;
+  }
+  const camp = db.campaigns[idx];
+  const hasPayments = db.payments.some((p) => p.campaignId === camp.campaignId);
+  if (hasPayments) {
+    res.status(409).json({
+      error:
+        'Impossible de supprimer un appel de fonds contenant déjà des paiements. Vous pouvez le clôturer.',
+    });
+    return;
+  }
+  db.campaigns.splice(idx, 1);
+  db.unitStatuses = db.unitStatuses.filter((st) => st.campaignId !== camp.campaignId);
+  addAudit(
+    db,
+    'admin',
+    'delete_campaign',
+    'campaign',
+    camp.campaignId,
+    `Suppression appel de fonds : ${camp.title}`
+  );
+  saveDb(db);
+  broadcastAll({ type: 'condo:updated' });
+  res.json({ ok: true });
+});
+
 app.post('/api/condo/payments', requireAuth, (req: AuthedRequest, res) => {
   const db = getDb();
   const isAdmin = req.session!.role === 'admin';

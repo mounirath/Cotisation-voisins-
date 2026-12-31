@@ -14,9 +14,11 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
+  Pencil,
   Plus,
   Settings,
   Sparkles,
+  Trash2,
   Users,
   Wallet,
   Wrench,
@@ -166,6 +168,10 @@ export default function App() {
   const [pwdBusy, setPwdBusy] = useState(false);
   const [pwdError, setPwdError] = useState<string | null>(null);
   const [campaignModalOpen, setCampaignModalOpen] = useState(false);
+  const [editingCampaign, setEditingCampaign] = useState<PortalCampaign | null>(null);
+  const [confirmDeleteCampaignId, setConfirmDeleteCampaignId] = useState<string | null>(null);
+  const [campaignBusyId, setCampaignBusyId] = useState<string | null>(null);
+  const [campaignError, setCampaignError] = useState<string | null>(null);
   const [bulkReminderOpen, setBulkReminderOpen] = useState(false);
   const [declareOpen, setDeclareOpen] = useState(false);
 
@@ -1325,28 +1331,230 @@ export default function App() {
               {/* CAMPAIGNS (ADMIN) */}
               {activeTab === 'campaigns' && isAdmin && (
                 <div className="space-y-5">
-                  <div className="flex items-end justify-between">
-                    <h1 className="text-2xl font-bold text-slate-900">{t.navCampaigns}</h1>
+                  <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div>
+                      <p className="text-xs text-slate-500 mb-1">
+                        {lang === 'fr'
+                          ? 'Créez, modifiez, activez, clôturez ou supprimez les appels de fonds'
+                          : 'إنشاء وتعديل وتفعيل وإغلاق وحذف طلبات المساهمة'}
+                      </p>
+                      <h1 className="text-2xl font-bold text-slate-900">{t.navCampaigns}</h1>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setCampaignModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] rounded-lg cursor-pointer"
+                      onClick={() => {
+                        setEditingCampaign(null);
+                        setCampaignError(null);
+                        setCampaignModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
                     >
                       <Plus className="w-4 h-4" /> {t.createCampaign}
                     </button>
                   </div>
-                  <div className="grid md:grid-cols-2 gap-4">
-                    {campaigns.map((c) => (
-                      <div key={c.campaignId} className="bg-white border border-slate-200 rounded-xl p-5">
-                        <p className="text-xs font-semibold text-emerald-700 mb-1">{c.status}</p>
-                        <h3 className="text-base font-semibold text-slate-900">{c.title}</h3>
-                        <p className="text-xs text-slate-600 mt-1">{c.description}</p>
-                        <p className="text-sm font-bold mt-3 tabular-nums">
-                          {formatMoney(c.amountPerUnit, currency, lang)} / lot · {formatDate(c.dueDate, lang)}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
+
+                  {campaignError && (
+                    <div className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg">
+                      {campaignError}
+                    </div>
+                  )}
+
+                  {campaigns.length === 0 ? (
+                    <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+                      <p className="text-sm text-slate-500">
+                        {lang === 'fr'
+                          ? 'Aucun appel de fonds enregistré pour le moment.'
+                          : 'لا توجد طلبات مساهمة حالياً.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCampaign(null);
+                          setCampaignError(null);
+                          setCampaignModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" /> {t.createCampaign}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid md:grid-cols-2 gap-4">
+                      {campaigns.map((c) => {
+                        const isBusy = campaignBusyId === c.campaignId;
+                        const isConfirming = confirmDeleteCampaignId === c.campaignId;
+                        const payCount = payments.filter((p) => p.campaignId === c.campaignId).length;
+                        const statusLabel =
+                          c.status === 'active'
+                            ? lang === 'fr' ? 'Active' : 'نشطة'
+                            : c.status === 'closed'
+                            ? lang === 'fr' ? 'Clôturée' : 'مغلقة'
+                            : lang === 'fr' ? 'Brouillon' : 'مسودة';
+                        const statusClass =
+                          c.status === 'active'
+                            ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                            : c.status === 'closed'
+                            ? 'text-amber-800 bg-amber-50 border-amber-200'
+                            : 'text-slate-700 bg-slate-100 border-slate-200';
+                        return (
+                          <div
+                            key={c.campaignId}
+                            className={`bg-white border rounded-xl p-5 flex flex-col justify-between gap-4 ${
+                              c.status === 'active' ? 'border-teal-300' : 'border-slate-200'
+                            }`}
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 text-[11px] font-semibold border rounded-full ${statusClass}`}
+                                >
+                                  {statusLabel}
+                                </span>
+                                <span className="text-[11px] text-slate-500 tabular-nums">
+                                  {payCount}{' '}
+                                  {lang === 'fr'
+                                    ? `paiement${payCount > 1 ? 's' : ''}`
+                                    : 'دفعة'}
+                                </span>
+                              </div>
+                              <h3 className="text-base font-semibold text-slate-900">
+                                <TranslatedText text={c.title} lang={lang} />
+                              </h3>
+                              {c.description && (
+                                <p className="text-xs text-slate-600 mt-1 whitespace-pre-line">
+                                  <TranslatedText text={c.description} lang={lang} />
+                                </p>
+                              )}
+                              <p className="text-sm font-bold mt-3 tabular-nums text-slate-900">
+                                {formatMoney(c.amountPerUnit, currency, lang)} / {lang === 'fr' ? 'lot' : 'شقة'} ·{' '}
+                                {formatDate(c.dueDate, lang)}
+                              </p>
+                            </div>
+
+                            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {c.status !== 'active' ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      setCampaignBusyId(c.campaignId);
+                                      setCampaignError(null);
+                                      try {
+                                        await api.updateCampaign(c.campaignId, { status: 'active' });
+                                        await refreshState();
+                                        showToast(lang === 'fr' ? 'Appel de fonds activé.' : 'تم تفعيل طلب المساهمة.');
+                                      } catch (err) {
+                                        setCampaignError(
+                                          err instanceof Error ? err.message : 'Erreur lors de la mise à jour.'
+                                        );
+                                      } finally {
+                                        setCampaignBusyId(null);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1.5 text-xs font-semibold text-[#0F766E] bg-teal-50 border border-teal-200 hover:bg-teal-100 disabled:opacity-50 rounded-lg cursor-pointer"
+                                  >
+                                    {lang === 'fr' ? 'Activer' : 'تفعيل'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      setCampaignBusyId(c.campaignId);
+                                      setCampaignError(null);
+                                      try {
+                                        await api.updateCampaign(c.campaignId, { status: 'closed' });
+                                        await refreshState();
+                                        showToast(lang === 'fr' ? 'Appel de fonds clôturé.' : 'تم إغلاق طلب المساهمة.');
+                                      } catch (err) {
+                                        setCampaignError(
+                                          err instanceof Error ? err.message : 'Erreur lors de la mise à jour.'
+                                        );
+                                      } finally {
+                                        setCampaignBusyId(null);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 disabled:opacity-50 rounded-lg cursor-pointer"
+                                  >
+                                    {lang === 'fr' ? 'Clôturer' : 'إغلاق'}
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setCampaignError(null);
+                                    setEditingCampaign(c);
+                                    setCampaignModalOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>{t.edit}</span>
+                                </button>
+                              </div>
+
+                              {isConfirming ? (
+                                <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                                  <span className="text-[11px] font-medium text-red-800">
+                                    {lang === 'fr' ? 'Confirmer ?' : 'تأكيد الحذف؟'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      setCampaignBusyId(c.campaignId);
+                                      setCampaignError(null);
+                                      try {
+                                        await api.deleteCampaign(c.campaignId);
+                                        setConfirmDeleteCampaignId(null);
+                                        await refreshState();
+                                        showToast(lang === 'fr' ? 'Appel de fonds supprimé.' : 'تم حذف طلب المساهمة.');
+                                      } catch (err) {
+                                        setCampaignError(
+                                          err instanceof Error
+                                            ? err.message
+                                            : lang === 'fr'
+                                            ? 'Impossible de supprimer cet appel de fonds.'
+                                            : 'تعذر حذف طلب المساهمة.'
+                                        );
+                                        setConfirmDeleteCampaignId(null);
+                                      } finally {
+                                        setCampaignBusyId(null);
+                                      }
+                                    }}
+                                    className="px-2 py-0.5 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded cursor-pointer"
+                                  >
+                                    {isBusy ? '...' : lang === 'fr' ? 'Oui' : 'نعم'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => setConfirmDeleteCampaignId(null)}
+                                    className="px-2 py-0.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded cursor-pointer"
+                                  >
+                                    {lang === 'fr' ? 'Non' : 'لا'}
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setConfirmDeleteCampaignId(c.campaignId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 disabled:opacity-50 rounded-lg cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>{t.delete}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1992,11 +2200,27 @@ export default function App() {
           defaultAmount={settings?.defaultAmount || 5000}
           currency={currency}
           lang={lang}
-          onClose={() => setCampaignModalOpen(false)}
+          initialCampaign={editingCampaign}
+          onClose={() => {
+            setCampaignModalOpen(false);
+            setEditingCampaign(null);
+          }}
           onSubmit={async (payload) => {
-            await api.createCampaign(payload);
-            await refreshState();
-            showToast('Appel de fonds créé.');
+            if (editingCampaign) {
+              await api.updateCampaign(editingCampaign.campaignId, {
+                title: payload.title,
+                description: payload.description,
+                amountPerUnit: payload.amountPerUnit,
+                dueDate: payload.dueDate,
+                status: payload.status,
+              });
+              await refreshState();
+              showToast(lang === 'fr' ? 'Appel de fonds modifié.' : 'تم تعديل طلب المساهمة.');
+            } else {
+              await api.createCampaign(payload);
+              await refreshState();
+              showToast(lang === 'fr' ? 'Appel de fonds créé.' : 'تم إنشاء طلب المساهمة.');
+            }
           }}
         />
       )}

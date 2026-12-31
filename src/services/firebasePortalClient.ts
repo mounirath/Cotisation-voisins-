@@ -1412,6 +1412,113 @@ export const firebasePortalApi = {
     return { campaignId };
   },
 
+  updateCampaign: async (
+    campaignId: string,
+    patch: {
+      title?: string;
+      description?: string;
+      amountPerUnit?: number;
+      dueDate?: string;
+      status?: 'active' | 'closed' | 'draft';
+    }
+  ) => {
+    const campRef = doc(db, 'portalCampaigns', campaignId);
+    const snap = await getDoc(campRef);
+    if (!snap.exists()) {
+      throw new Error('Appel de fonds introuvable.');
+    }
+    const curr = snap.data();
+    const nextTitle =
+      patch.title !== undefined ? patch.title.trim().slice(0, 160) : String(curr.title || '');
+    const nextDesc =
+      patch.description !== undefined
+        ? patch.description.trim().slice(0, 1000)
+        : String(curr.description || '');
+    const prevAmount = Math.max(1, Number(curr.amountPerUnit) || 5000);
+    const nextAmount =
+      patch.amountPerUnit !== undefined
+        ? Math.max(1, Number(patch.amountPerUnit) || prevAmount)
+        : prevAmount;
+    const prevDueDate = String(curr.dueDate || todayIso());
+    const nextDueDate = patch.dueDate !== undefined ? patch.dueDate || prevDueDate : prevDueDate;
+    const prevStatus = (curr.status as 'active' | 'closed' | 'draft') || 'draft';
+    const nextStatus = patch.status ?? prevStatus;
+
+    if (nextTitle.length < 2) {
+      throw new Error('Le titre doit contenir au moins 2 caractères.');
+    }
+
+    const batch = writeBatch(db);
+
+    if (nextStatus === 'active') {
+      const existingCamps = await getDocs(collection(db, 'portalCampaigns'));
+      for (const d of existingCamps.docs) {
+        if (d.id !== campaignId && d.data().status === 'active') {
+          batch.update(d.ref, { status: 'closed' });
+        }
+      }
+    }
+
+    batch.update(campRef, {
+      title: nextTitle,
+      description: nextDesc,
+      amountPerUnit: nextAmount,
+      dueDate: nextDueDate,
+      status: nextStatus,
+    });
+
+    if (nextAmount !== prevAmount || nextDueDate !== prevDueDate) {
+      const statusesSnap = await getDocs(
+        query(collection(db, 'portalUnitStatuses'), where('campaignId', '==', campaignId), limit(50))
+      );
+      const now = serverTimestamp();
+      for (const d of statusesSnap.docs) {
+        const x = d.data();
+        const amountPaid = Number(x.amountPaid || 0);
+        const amountDue = nextAmount !== prevAmount ? nextAmount : Number(x.amountDue || nextAmount);
+        batch.update(d.ref, {
+          amountDue,
+          status: computeStatus(amountPaid, amountDue, nextDueDate),
+          updatedAt: now,
+        });
+      }
+    }
+
+    await batch.commit();
+    await addAudit('update_campaign', 'campaign', campaignId, `Modification appel : ${nextTitle}`, nextAmount);
+    return { ok: true };
+  },
+
+  deleteCampaign: async (campaignId: string) => {
+    const campRef = doc(db, 'portalCampaigns', campaignId);
+    const snap = await getDoc(campRef);
+    if (!snap.exists()) {
+      throw new Error('Appel de fonds introuvable.');
+    }
+    const campTitle = String(snap.data().title || campaignId);
+
+    const paySnap = await getDocs(
+      query(collection(db, 'portalPayments'), where('campaignId', '==', campaignId), limit(1))
+    );
+    if (!paySnap.empty) {
+      throw new Error(
+        'Impossible de supprimer un appel de fonds contenant déjà des paiements. Vous pouvez le clôturer.'
+      );
+    }
+
+    const batch = writeBatch(db);
+    const statusesSnap = await getDocs(
+      query(collection(db, 'portalUnitStatuses'), where('campaignId', '==', campaignId), limit(50))
+    );
+    for (const d of statusesSnap.docs) {
+      batch.delete(d.ref);
+    }
+    batch.delete(campRef);
+    await batch.commit();
+    await addAudit('delete_campaign', 'campaign', campaignId, `Suppression appel : ${campTitle}`);
+    return { ok: true };
+  },
+
   createPayment: async (payload: {
     lotNumber?: number;
     campaignId: string;

@@ -272,6 +272,30 @@ export const api = {
           body: JSON.stringify(payload),
         }),
 
+  updateCampaign: (
+    campaignId: string,
+    patch: {
+      title?: string;
+      description?: string;
+      amountPerUnit?: number;
+      dueDate?: string;
+      status?: 'active' | 'closed' | 'draft';
+    }
+  ) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.updateCampaign(campaignId, patch)
+      : apiRequest(`/api/condo/campaigns/${campaignId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }),
+
+  deleteCampaign: (campaignId: string) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.deleteCampaign(campaignId)
+      : apiRequest<{ ok: boolean }>(`/api/condo/campaigns/${campaignId}`, {
+          method: 'DELETE',
+        }),
+
   createPayment: (payload: {
     lotNumber?: number;
     campaignId: string;
