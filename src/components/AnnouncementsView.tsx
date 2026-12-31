@@ -8,7 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatDate } from '../i18n/translations';
-import { api } from '../services/apiClient';
+import { api, getBackendMode } from '../services/apiClient';
 import type { LangCode } from '../types/condo';
 import {
   ANNOUNCEMENT_LABELS,
@@ -52,11 +52,27 @@ export function AnnouncementsView({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const isFirebase = getBackendMode() === 'firebase';
 
   const sorted = [...announcements].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     return b.createdAt.localeCompare(a.createdAt);
   });
+
+  const openCreateModal = () => {
+    setTitle('');
+    setContent('');
+    setCategory('information');
+    setPinned(false);
+    setLinkUrl('');
+    setImageUrl('');
+    setError(null);
+    setModalOpen(true);
+  };
 
   const handleImagePick = async (file: File | undefined) => {
     if (!file) return;
@@ -69,6 +85,43 @@ export function AnnouncementsView({
       setError(err instanceof Error ? err.message : 'Erreur upload image');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setBusyId(id);
+    setListError(null);
+    try {
+      await onDelete(id);
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setListError(
+        err instanceof Error
+          ? err.message
+          : lang === 'fr'
+          ? 'Impossible de supprimer cette annonce.'
+          : 'تعذر حذف هذا الإعلان.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTogglePin = async (ann: PortalAnnouncement) => {
+    setBusyId(ann.announcementId);
+    setListError(null);
+    try {
+      await onTogglePin(ann);
+    } catch (err) {
+      setListError(
+        err instanceof Error
+          ? err.message
+          : lang === 'fr'
+          ? 'Impossible de modifier cette annonce.'
+          : 'تعذر تحديث هذا الإعلان.'
+      );
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -88,28 +141,27 @@ export function AnnouncementsView({
         {canManage && (
           <button
             type="button"
-            onClick={() => {
-              setTitle('');
-              setContent('');
-              setCategory('information');
-              setPinned(false);
-              setLinkUrl('');
-              setImageUrl('');
-              setError(null);
-              setModalOpen(true);
-            }}
+            onClick={openCreateModal}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            {lang === 'fr' ? 'Publier une annonce' : 'نشر إعلان جديد'}
+            {lang === 'fr' ? 'Ajouter une annonce' : 'إضافة إعلان جديد'}
           </button>
         )}
       </div>
+
+      {listError && (
+        <div className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg">
+          {listError}
+        </div>
+      )}
 
       <div className="space-y-4">
         {sorted.map((ann) => {
           const safeLink = safeRenderUrl(ann.linkUrl);
           const safeImg = safeRenderUrl(ann.imageUrl);
+          const isBusy = busyId === ann.announcementId;
+          const isConfirming = confirmDeleteId === ann.announcementId;
           return (
             <article
               key={ann.announcementId}
@@ -138,27 +190,58 @@ export function AnnouncementsView({
                 </div>
 
                 {canManage && (
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onTogglePin(ann)}
-                      className={`p-1.5 rounded-lg cursor-pointer ${
+                      disabled={isBusy}
+                      onClick={() => void handleTogglePin(ann)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg cursor-pointer disabled:opacity-50 ${
                         ann.pinned
-                          ? 'text-[#0F766E] bg-teal-50'
-                          : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                          ? 'text-[#0F766E] bg-teal-50 border border-teal-200'
+                          : 'text-slate-600 bg-slate-100 hover:bg-slate-200'
                       }`}
-                      aria-label="Épingler"
                     >
-                      <Pin className="w-4 h-4" />
+                      <Pin className="w-3.5 h-3.5" />
+                      <span>
+                        {ann.pinned
+                          ? lang === 'fr' ? 'Désépingler' : 'إلغاء التثبيت'
+                          : lang === 'fr' ? 'Épingler' : 'تثبيت'}
+                      </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onDelete(ann.announcementId)}
-                      className="p-1.5 text-slate-400 hover:text-red-700 hover:bg-red-50 rounded-lg cursor-pointer"
-                      aria-label="Supprimer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+
+                    {isConfirming ? (
+                      <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                        <span className="text-[11px] font-medium text-red-800">
+                          {lang === 'fr' ? 'Confirmer ?' : 'تأكيد الحذف؟'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDelete(ann.announcementId)}
+                          className="px-2 py-0.5 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded cursor-pointer"
+                        >
+                          {isBusy ? '...' : lang === 'fr' ? 'Oui' : 'نعم'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-0.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded cursor-pointer"
+                        >
+                          {lang === 'fr' ? 'Non' : 'لا'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmDeleteId(ann.announcementId)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 disabled:opacity-50 rounded-lg cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'fr' ? 'Supprimer' : 'حذف'}</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -172,6 +255,7 @@ export function AnnouncementsView({
                 <img
                   src={safeImg}
                   alt={ann.title}
+                  referrerPolicy="no-referrer"
                   className="mt-4 rounded-lg max-h-80 object-cover border border-slate-200"
                 />
               )}
@@ -192,9 +276,23 @@ export function AnnouncementsView({
         })}
 
         {sorted.length === 0 && (
-          <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500">
-            <Megaphone className="w-6 h-6 mx-auto mb-2 text-slate-400" />
-            {lang === 'fr' ? 'Aucune annonce publiée pour le moment.' : 'لا توجد إعلانات منشورة حالياً.'}
+          <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500 space-y-3">
+            <Megaphone className="w-6 h-6 mx-auto text-slate-400" />
+            <p>
+              {lang === 'fr'
+                ? 'Aucune annonce publiée pour le moment.'
+                : 'لا توجد إعلانات منشورة حالياً.'}
+            </p>
+            {canManage && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {lang === 'fr' ? 'Ajouter la première annonce' : 'إضافة أول إعلان'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -208,7 +306,7 @@ export function AnnouncementsView({
         >
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
             <h3 className="text-base font-semibold text-slate-900 mb-4">
-              {lang === 'fr' ? 'Publier une annonce aux habitants' : 'نشر إعلان للسكان'}
+              {lang === 'fr' ? 'Ajouter une annonce aux habitants' : 'إضافة إعلان للسكان'}
             </h3>
             {error && (
               <div className="mb-3 p-2.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg">
@@ -218,10 +316,45 @@ export function AnnouncementsView({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                setError(null);
+                const cleanTitle = title.trim();
+                const cleanContent = content.trim();
+                if (!cleanTitle || !cleanContent) {
+                  setError(
+                    lang === 'fr'
+                      ? 'Veuillez renseigner un titre et un contenu.'
+                      : 'يرجى إدخال عنوان ونص الإعلان.'
+                  );
+                  return;
+                }
+                const cleanImg = imageUrl.trim();
+                if (cleanImg && !safeRenderUrl(cleanImg)) {
+                  setError(
+                    lang === 'fr'
+                      ? 'Adresse image invalide (utilisez https://...).'
+                      : 'رابط الصورة غير صحيح.'
+                  );
+                  return;
+                }
                 setSaving(true);
                 try {
-                  await onCreate({ title, content, category, pinned, linkUrl, imageUrl });
+                  await onCreate({
+                    title: cleanTitle,
+                    content: cleanContent,
+                    category,
+                    pinned,
+                    linkUrl: linkUrl.trim(),
+                    imageUrl: cleanImg,
+                  });
                   setModalOpen(false);
+                } catch (err) {
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : lang === 'fr'
+                      ? 'Impossible de publier cette annonce.'
+                      : 'تعذر نشر هذا الإعلان.'
+                  );
                 } finally {
                   setSaving(false);
                 }
@@ -234,7 +367,7 @@ export function AnnouncementsView({
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
                 />
               </label>
 
@@ -272,7 +405,7 @@ export function AnnouncementsView({
                   rows={4}
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
-                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
                 />
               </label>
 
@@ -283,29 +416,45 @@ export function AnnouncementsView({
                   value={linkUrl}
                   onChange={(e) => setLinkUrl(e.target.value)}
                   placeholder="https://..."
-                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  dir="ltr"
+                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
                 />
               </label>
 
-              <div className="flex items-center gap-3">
-                <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
-                  <ImageIcon className="w-4 h-4" />
-                  <span>
-                    {uploading
-                      ? '...'
-                      : lang === 'fr' ? 'Joindre une photo' : 'إرفاق صورة'}
-                  </span>
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  {lang === 'fr' ? 'Photo (lien https:// optionnel)' : 'صورة (رابط https:// اختياري)'}
                   <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
-                    className="hidden"
-                    onChange={(e) => void handleImagePick(e.target.files?.[0])}
+                    type="url"
+                    value={imageUrl}
+                    onChange={(e) => setImageUrl(e.target.value)}
+                    placeholder="https://..."
+                    dir="ltr"
+                    className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
                   />
                 </label>
-                {imageUrl && (
-                  <span className="text-xs text-emerald-700 font-medium">
-                    {lang === 'fr' ? 'Photo prête' : 'تم إرفاق الصورة'}
-                  </span>
+                {!isFirebase && (
+                  <div className="flex items-center gap-3">
+                    <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
+                      <ImageIcon className="w-4 h-4" />
+                      <span>
+                        {uploading
+                          ? '...'
+                          : lang === 'fr' ? 'Ou importer une photo' : 'أو رفع صورة'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="hidden"
+                        onChange={(e) => void handleImagePick(e.target.files?.[0])}
+                      />
+                    </label>
+                    {imageUrl && (
+                      <span className="text-xs text-emerald-700 font-medium">
+                        {lang === 'fr' ? 'Photo prête' : 'تم إرفاق الصورة'}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -332,3 +481,4 @@ export function AnnouncementsView({
     </div>
   );
 }
+
