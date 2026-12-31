@@ -39,6 +39,7 @@ import {
   type PaymentMethod,
 } from './types/condo';
 import {
+  type GeneratedNeighborPassword,
   type InboxContact,
   type OnlineUser,
   type PortalAnnouncement,
@@ -54,6 +55,7 @@ import {
   type PortalUnitStatus,
   type PortalUser,
 } from './types/portal';
+import { copyToClipboard } from './utils/clipboard';
 import { PortalAuthScreen } from './components/PortalAuthScreen';
 import { WorksAndExpensesView } from './components/WorksAndExpensesView';
 import { AnnouncementsView } from './components/AnnouncementsView';
@@ -138,6 +140,15 @@ export default function App() {
   const [keyBusy, setKeyBusy] = useState(false);
   const [freshUnitPwd, setFreshUnitPwd] = useState<string | null>(null);
   const [copiedUnitPwd, setCopiedUnitPwd] = useState(false);
+  const [copiedTableLot, setCopiedTableLot] = useState<number | null>(null);
+  const [sessionPasswords, setSessionPasswords] = useState<Record<number, GeneratedNeighborPassword>>(() => {
+    try {
+      const raw = sessionStorage.getItem('copro54_admin_session_passwords');
+      return raw ? (JSON.parse(raw) as Record<number, GeneratedNeighborPassword>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [showResetPwd, setShowResetPwd] = useState(false);
   const [pwdBusy, setPwdBusy] = useState(false);
   const [pwdError, setPwdError] = useState<string | null>(null);
@@ -168,6 +179,43 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3200);
+  }, []);
+
+  const recordSessionPasswords = useCallback((items: GeneratedNeighborPassword[]) => {
+    setSessionPasswords((prev) => {
+      const next = { ...prev };
+      for (const item of items) {
+        next[item.lotNumber] = item;
+      }
+      try {
+        sessionStorage.setItem('copro54_admin_session_passwords', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const clearSessionPasswordForLot = useCallback((lotNumber: number) => {
+    setSessionPasswords((prev) => {
+      const next = { ...prev };
+      delete next[lotNumber];
+      try {
+        sessionStorage.setItem('copro54_admin_session_passwords', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const clearAllSessionPasswords = useCallback(() => {
+    setSessionPasswords({});
+    try {
+      sessionStorage.removeItem('copro54_admin_session_passwords');
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   useEffect(() => {
@@ -355,6 +403,9 @@ export default function App() {
   );
 
   const handleAuthenticated = (token: string, nextUser: PortalUser) => {
+    if (nextUser.role !== 'admin') {
+      clearAllSessionPasswords();
+    }
     setSessionToken(token);
     setAdminSetupRequired(false);
     setUser(nextUser);
@@ -363,6 +414,7 @@ export default function App() {
 
   const handleLogout = () => {
     void logoutSession();
+    clearAllSessionPasswords();
     setUser(null);
     setChatMessages([]);
     setInboxMessages([]);
@@ -374,7 +426,7 @@ export default function App() {
     setSelectedLot(u);
     setFreshUnitKey(null);
     setCopiedUnitKey(false);
-    setFreshUnitPwd(null);
+    setFreshUnitPwd(sessionPasswords[u.lotNumber]?.password ?? null);
     setCopiedUnitPwd(false);
     setShowResetPwd(false);
     setPwdError(null);
@@ -916,6 +968,7 @@ export default function App() {
                           <th className="py-3 px-4 text-start">Voisin</th>
                           <th className="py-3 px-4 text-start">Téléphone</th>
                           <th className="py-3 px-4 text-start">{lang === 'fr' ? 'Clé d’accès' : 'مفتاح الدخول'}</th>
+                          <th className="py-3 px-4 text-start">{lang === 'fr' ? 'Mot de passe' : 'كلمة المرور'}</th>
                           <th className="py-3 px-4 text-start">Statut</th>
                           <th className="py-3 px-4 text-end">Versé</th>
                         </tr>
@@ -923,6 +976,7 @@ export default function App() {
                       <tbody className="divide-y divide-slate-100">
                         {filteredUnits.map((item) => {
                           const rawUnit = units.find((u) => u.lotNumber === item.unit.lotNumber);
+                          const sessionPwd = sessionPasswords[item.unit.lotNumber]?.password;
                           const kStatus = rawUnit?.hasPassword
                             ? 'used'
                             : rawUnit?.accessKeyStatus || 'none';
@@ -946,6 +1000,58 @@ export default function App() {
                                   <span className="text-slate-400">{lang === 'fr' ? 'Aucune' : 'لا يوجد'}</span>
                                 )}
                               </td>
+                              <td className="py-3 px-4 text-xs whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                {sessionPwd ? (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const ok = await copyToClipboard(sessionPwd);
+                                      if (ok) {
+                                        setCopiedTableLot(item.unit.lotNumber);
+                                        window.setTimeout(
+                                          () =>
+                                            setCopiedTableLot((curr) =>
+                                              curr === item.unit.lotNumber ? null : curr
+                                            ),
+                                          2000
+                                        );
+                                        showToast(
+                                          lang === 'fr'
+                                            ? `Mot de passe du Lot #${item.unit.lotNumber} copié.`
+                                            : `تم نسخ كلمة مرور الشقة #${item.unit.lotNumber}.`
+                                        );
+                                      } else {
+                                        showToast(
+                                          lang === 'fr'
+                                            ? 'Copie impossible : ouvrez la fiche du voisin.'
+                                            : 'تعذر النسخ تلقائياً.'
+                                        );
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded cursor-pointer"
+                                  >
+                                    {copiedTableLot === item.unit.lotNumber ? (
+                                      <>
+                                        <Check className="w-3 h-3 text-emerald-700" />
+                                        <span className="text-emerald-700">
+                                          {lang === 'fr' ? 'Copié' : 'تم النسخ'}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3 h-3" />
+                                        <span>{lang === 'fr' ? 'Copier' : 'نسخ'}</span>
+                                      </>
+                                    )}
+                                  </button>
+                                ) : rawUnit?.hasPassword ? (
+                                  <span className="text-slate-400">
+                                    {lang === 'fr' ? 'Défini' : 'مفعّل'}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-300">—</span>
+                                )}
+                              </td>
                               <td className="py-3 px-4"><UnitStatusIndicator status={item.status.status} lang={lang} /></td>
                               <td className="py-3 px-4 text-end font-semibold tabular-nums">{formatMoney(item.status.amountPaid, currency, lang)}</td>
                             </tr>
@@ -962,6 +1068,8 @@ export default function App() {
                 <NeighborPasswordsView
                   units={units}
                   lang={lang}
+                  generatedMap={sessionPasswords}
+                  onRecordPasswords={recordSessionPasswords}
                   onChanged={refreshState}
                   onToast={showToast}
                 />
@@ -1356,9 +1464,18 @@ export default function App() {
                   <button
                     type="button"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(freshUnitKey).catch(() => {});
-                      setCopiedUnitKey(true);
-                      window.setTimeout(() => setCopiedUnitKey(false), 2000);
+                      const ok = await copyToClipboard(freshUnitKey);
+                      if (ok) {
+                        setCopiedUnitKey(true);
+                        window.setTimeout(() => setCopiedUnitKey(false), 2000);
+                        showToast(lang === 'fr' ? 'Clé copiée.' : 'تم نسخ المفتاح.');
+                      } else {
+                        showToast(
+                          lang === 'fr'
+                            ? 'Copie impossible : sélectionnez la clé manuellement.'
+                            : 'تعذر النسخ تلقائياً.'
+                        );
+                      }
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0F766E] bg-white border border-teal-200 rounded cursor-pointer"
                   >
@@ -1429,7 +1546,22 @@ export default function App() {
                 setPwdBusy(true);
                 try {
                   const res = await api.resetTenantPassword(selectedLot.lotNumber, resetPwd, false);
-                  setFreshUnitPwd(resetPwd.trim() || null);
+                  const savedPwd = resetPwd.trim();
+                  if (res.hasPassword && savedPwd) {
+                    setFreshUnitPwd(savedPwd);
+                    recordSessionPasswords([
+                      {
+                        unitId: selectedLot.unitId,
+                        lotNumber: selectedLot.lotNumber,
+                        ownerName: selectedLot.ownerName,
+                        password: savedPwd,
+                        createdAt: new Date().toISOString(),
+                      },
+                    ]);
+                  } else if (!res.hasPassword) {
+                    setFreshUnitPwd(null);
+                    clearSessionPasswordForLot(selectedLot.lotNumber);
+                  }
                   setCopiedUnitPwd(false);
                   setSelectedLot({ ...selectedLot, hasPassword: res.hasPassword });
                   setResetPwd('');
@@ -1473,15 +1605,28 @@ export default function App() {
 
               {freshUnitPwd && (
                 <div className="flex items-center justify-between gap-2 px-3 py-2 bg-teal-50 border border-teal-200 rounded-lg">
-                  <code className="font-mono text-sm font-bold text-[#0F766E] tracking-wider">
+                  <code className="font-mono text-sm font-bold text-[#0F766E] tracking-wider select-all">
                     {freshUnitPwd}
                   </code>
                   <button
                     type="button"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(freshUnitPwd).catch(() => {});
-                      setCopiedUnitPwd(true);
-                      window.setTimeout(() => setCopiedUnitPwd(false), 2000);
+                      const ok = await copyToClipboard(freshUnitPwd);
+                      if (ok) {
+                        setCopiedUnitPwd(true);
+                        window.setTimeout(() => setCopiedUnitPwd(false), 2000);
+                        showToast(
+                          lang === 'fr'
+                            ? `Mot de passe du Lot #${selectedLot.lotNumber} copié.`
+                            : `تم نسخ كلمة مرور الشقة #${selectedLot.lotNumber}.`
+                        );
+                      } else {
+                        showToast(
+                          lang === 'fr'
+                            ? 'Copie impossible : sélectionnez le mot de passe manuellement.'
+                            : 'تعذر النسخ تلقائياً.'
+                        );
+                      }
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0F766E] bg-white border border-teal-200 rounded cursor-pointer"
                   >
@@ -1531,6 +1676,15 @@ export default function App() {
                       if (res.password) {
                         setFreshUnitPwd(res.password);
                         setCopiedUnitPwd(false);
+                        recordSessionPasswords([
+                          {
+                            unitId: selectedLot.unitId,
+                            lotNumber: selectedLot.lotNumber,
+                            ownerName: selectedLot.ownerName,
+                            password: res.password,
+                            createdAt: res.createdAt || new Date().toISOString(),
+                          },
+                        ]);
                       }
                       setSelectedLot({ ...selectedLot, hasPassword: true });
                       await refreshState();

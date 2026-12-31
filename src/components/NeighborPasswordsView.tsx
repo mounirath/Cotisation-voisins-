@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api, getBackendMode } from '../services/apiClient';
+import { copyToClipboard } from '../utils/clipboard';
 import type { LangCode } from '../types/condo';
 import type { GeneratedNeighborPassword, PortalUnit } from '../types/portal';
 
@@ -32,6 +33,8 @@ function generateLocalPassword(length: number, includeSymbols: boolean): string 
 interface NeighborPasswordsViewProps {
   units: PortalUnit[];
   lang: LangCode;
+  generatedMap: Record<number, GeneratedNeighborPassword>;
+  onRecordPasswords: (items: GeneratedNeighborPassword[]) => void;
   onChanged: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -39,6 +42,8 @@ interface NeighborPasswordsViewProps {
 export function NeighborPasswordsView({
   units,
   lang,
+  generatedMap,
+  onRecordPasswords,
   onChanged,
   onToast,
 }: NeighborPasswordsViewProps) {
@@ -47,9 +52,6 @@ export function NeighborPasswordsView({
   const [busy, setBusy] = useState(false);
   const [rowBusyLot, setRowBusyLot] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [generatedMap, setGeneratedMap] = useState<Map<number, GeneratedNeighborPassword>>(
-    () => new Map()
-  );
   const [skippedLots, setSkippedLots] = useState<number[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [draftPasswords, setDraftPasswords] = useState<Record<number, string>>({});
@@ -60,7 +62,7 @@ export function NeighborPasswordsView({
   const isFirebase = getBackendMode() === 'firebase';
   const activeCount = units.filter((u) => u.hasPassword).length;
   const missingCount = units.length - activeCount;
-  const generatedList = Array.from(generatedMap.values()).sort((a, b) => a.lotNumber - b.lotNumber);
+  const generatedList = Object.values(generatedMap).sort((a, b) => a.lotNumber - b.lotNumber);
 
   const filteredUnits = units.filter((u) => {
     if (statusFilter === 'active' && !u.hasPassword) return false;
@@ -73,13 +75,21 @@ export function NeighborPasswordsView({
     );
   });
 
-  const copyText = async (text: string, id: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+  const copyText = async (text: string, id: string, label?: string) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
       setCopiedId(id);
       window.setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 2000);
-    } catch {
-      // Clipboard fallback ignored
+      onToast(
+        label ||
+          (lang === 'fr' ? 'Mot de passe copié.' : 'تم نسخ كلمة المرور.')
+      );
+    } else {
+      onToast(
+        lang === 'fr'
+          ? 'Copie impossible : sélectionnez le mot de passe manuellement.'
+          : 'تعذر النسخ تلقائياً، يرجى النسخ يدوياً.'
+      );
     }
   };
 
@@ -98,13 +108,7 @@ export function NeighborPasswordsView({
         passwordLength,
         includeSymbols,
       });
-      setGeneratedMap((prev) => {
-        const next = new Map(prev);
-        for (const item of res.passwords) {
-          next.set(item.lotNumber, item);
-        }
-        return next;
-      });
+      onRecordPasswords(res.passwords);
       if (Array.isArray(res.skipped) && res.skipped.length > 0) {
         setSkippedLots(res.skipped);
       }
@@ -130,17 +134,15 @@ export function NeighborPasswordsView({
         includeSymbols,
       });
       if (res.password) {
-        setGeneratedMap((prev) => {
-          const next = new Map(prev);
-          next.set(unit.lotNumber, {
+        onRecordPasswords([
+          {
             unitId: unit.unitId,
             lotNumber: unit.lotNumber,
             ownerName: unit.ownerName,
-            password: res.password!,
+            password: res.password,
             createdAt: res.createdAt || new Date().toISOString(),
-          });
-          return next;
-        });
+          },
+        ]);
       }
       await onChanged();
       onToast(
@@ -169,17 +171,15 @@ export function NeighborPasswordsView({
     setError(null);
     try {
       await api.resetTenantPassword(unit.lotNumber, val, false);
-      setGeneratedMap((prev) => {
-        const next = new Map(prev);
-        next.set(unit.lotNumber, {
+      onRecordPasswords([
+        {
           unitId: unit.unitId,
           lotNumber: unit.lotNumber,
           ownerName: unit.ownerName,
           password: val,
           createdAt: new Date().toISOString(),
-        });
-        return next;
-      });
+        },
+      ]);
       setDraftPasswords((prev) => ({ ...prev, [unit.lotNumber]: '' }));
       await onChanged();
       onToast(
@@ -217,7 +217,13 @@ export function NeighborPasswordsView({
     const text = generatedList
       .map((g) => `Lot #${g.lotNumber}${g.ownerName ? ` (${g.ownerName})` : ''} : ${g.password}`)
       .join('\n');
-    void copyText(text, 'all');
+    void copyText(
+      text,
+      'all',
+      lang === 'fr'
+        ? `${generatedList.length} mot(s) de passe copié(s).`
+        : `تم نسخ ${generatedList.length} كلمة مرور.`
+    );
   };
 
   return (
@@ -319,8 +325,8 @@ export function NeighborPasswordsView({
           </div>
           <p className="text-[11px] text-slate-500 max-w-xs">
             {lang === 'fr'
-              ? 'Les mots de passe générés sont chiffrés immédiatement et ne sont jamais conservés en clair.'
-              : 'يتم تشفير كلمات المرور فوراً ولا تُحفظ كنص مكشوف أبداً.'}
+              ? 'Les mots de passe sont chiffrés sur le serveur et restent copiables pendant votre session admin (jusqu’à la déconnexion).'
+              : 'يتم تشفير كلمات المرور على الخادم وتبقى قابلة للنسخ خلال جلسة الإدارة الحالية.'}
           </p>
         </div>
       </div>
@@ -349,8 +355,8 @@ export function NeighborPasswordsView({
             </p>
             <p className="text-[11px] text-amber-800 mt-0.5">
               {lang === 'fr'
-                ? 'Copiez-les ou exportez le fichier CSV maintenant : ils ne seront plus affichés après actualisation.'
-                : 'انسخها أو صدّر ملف CSV الآن: لن تظهر مجدداً بعد تحديث الصفحة.'}
+                ? 'Copiez-les ou exportez le CSV avant de vous déconnecter (ils sont effacés à la fermeture de la session admin).'
+                : 'انسخها أو صدّر ملف CSV قبل تسجيل الخروج (تُحذف عند إغلاق جلسة الإدارة).'}
             </p>
           </div>
           <div className="flex gap-2">
@@ -419,9 +425,10 @@ export function NeighborPasswordsView({
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filteredUnits.map((u) => {
-              const fresh = generatedMap.get(u.lotNumber);
+              const fresh = generatedMap[u.lotNumber];
               const rowBusy = rowBusyLot === u.lotNumber || busy;
               const show = Boolean(showDrafts[u.lotNumber]);
+              const draftVal = draftPasswords[u.lotNumber] || '';
               return (
                 <tr key={u.unitId} className="hover:bg-slate-50/70">
                   <td className="py-3 px-4 font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
@@ -447,22 +454,41 @@ export function NeighborPasswordsView({
                   <td className="py-3 px-4 text-xs whitespace-nowrap">
                     {fresh ? (
                       <div className="inline-flex items-center gap-2">
-                        <code className="font-mono font-semibold text-[#0F766E] bg-teal-50 border border-teal-200 px-2 py-1 rounded">
+                        <code className="font-mono font-semibold text-[#0F766E] bg-teal-50 border border-teal-200 px-2 py-1 rounded select-all">
                           {fresh.password}
                         </code>
                         <button
                           type="button"
-                          onClick={() => void copyText(fresh.password, u.unitId)}
-                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
-                          aria-label="Copier"
+                          onClick={() =>
+                            void copyText(
+                              fresh.password,
+                              u.unitId,
+                              lang === 'fr'
+                                ? `Mot de passe du Lot #${u.lotNumber} copié.`
+                                : `تم نسخ كلمة مرور الشقة #${u.lotNumber}.`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0F766E] bg-white border border-teal-200 hover:bg-teal-50 rounded cursor-pointer"
                         >
                           {copiedId === u.unitId ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-700" />
+                              <span className="text-emerald-700">
+                                {lang === 'fr' ? 'Copié' : 'تم النسخ'}
+                              </span>
+                            </>
                           ) : (
-                            <Copy className="w-3.5 h-3.5" />
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>{lang === 'fr' ? 'Copier' : 'نسخ'}</span>
+                            </>
                           )}
                         </button>
                       </div>
+                    ) : u.hasPassword ? (
+                      <span className="text-[11px] text-slate-400">
+                        {lang === 'fr' ? 'Chiffré — cliquez Auto pour renouveler' : 'مشفرة — اضغط تلقائي للتجديد'}
+                      </span>
                     ) : (
                       <span className="text-slate-300">—</span>
                     )}
@@ -512,6 +538,28 @@ export function NeighborPasswordsView({
                       >
                         <Dices className="w-3.5 h-3.5" />
                       </button>
+                      {draftVal && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyText(
+                              draftVal,
+                              `draft-${u.lotNumber}`,
+                              lang === 'fr'
+                                ? `Brouillon du Lot #${u.lotNumber} copié.`
+                                : `تم نسخ كلمة المرور المؤقتة للشقة #${u.lotNumber}.`
+                            )
+                          }
+                          title={lang === 'fr' ? 'Copier ce mot de passe' : 'نسخ كلمة المرور'}
+                          className="p-1.5 text-[#0F766E] bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                        >
+                          {copiedId === `draft-${u.lotNumber}` ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={rowBusy}
