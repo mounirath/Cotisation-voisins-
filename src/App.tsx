@@ -61,7 +61,7 @@ import { ChatAndInboxView } from './components/ChatAndInboxView';
 import { AdminCredentialsCard } from './components/AdminCredentialsCard';
 import { HeroPhotoCard } from './components/HeroPhotoCard';
 import { AccessKeysModal } from './components/AccessKeysModal';
-import { NeighborPasswordsModal } from './components/NeighborPasswordsModal';
+import { NeighborPasswordsView } from './components/NeighborPasswordsView';
 import { PaymentStatusIndicator, UnitStatusIndicator, unitTileClasses } from './components/StatusLabel';
 import {
   BulkReminderModal,
@@ -73,6 +73,7 @@ import { downloadReceiptPdf, exportNeighborsExcel, exportNeighborsPdf } from './
 type NavTab =
   | 'dashboard'
   | 'neighbors'
+  | 'passwords'
   | 'campaigns'
   | 'payments'
   | 'works'
@@ -132,7 +133,6 @@ export default function App() {
   const [neighborFilter, setNeighborFilter] = useState<'all' | 'paid' | 'partial' | 'pending' | 'overdue'>('all');
   const [selectedLot, setSelectedLot] = useState<PortalUnit | null>(null);
   const [accessKeysModalOpen, setAccessKeysModalOpen] = useState(false);
-  const [passwordsModalOpen, setPasswordsModalOpen] = useState(false);
   const [freshUnitKey, setFreshUnitKey] = useState<string | null>(null);
   const [copiedUnitKey, setCopiedUnitKey] = useState(false);
   const [keyBusy, setKeyBusy] = useState(false);
@@ -416,6 +416,7 @@ export default function App() {
     ? [
         { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
         { id: 'neighbors', label: t.navNeighbors, icon: Users },
+        { id: 'passwords', label: lang === 'fr' ? 'Mots de passe' : 'كلمات المرور', icon: LockKeyhole },
         { id: 'campaigns', label: t.navCampaigns, icon: Wallet },
         { id: 'payments', label: t.navPayments, icon: Wallet, count: pendingPaymentsCount || undefined },
         { id: 'works', label: lang === 'fr' ? 'Dépenses & Travaux' : 'المصاريف والأشغال', icon: Wrench },
@@ -619,6 +620,14 @@ export default function App() {
                       <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{t.navDashboard}</h1>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('passwords')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F766E] bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg cursor-pointer"
+                      >
+                        <LockKeyhole className="w-3.5 h-3.5" />
+                        {lang === 'fr' ? 'Générer mots de passe' : 'توليد كلمات المرور'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => setBulkReminderOpen(true)}
@@ -852,7 +861,7 @@ export default function App() {
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => setPasswordsModalOpen(true)}
+                        onClick={() => setActiveTab('passwords')}
                         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
                       >
                         <LockKeyhole className="w-3.5 h-3.5" /> {lang === 'fr' ? 'Mots de passe' : 'كلمات المرور'}
@@ -946,6 +955,16 @@ export default function App() {
                     </table>
                   </div>
                 </div>
+              )}
+
+              {/* PASSWORD GENERATOR (ADMIN) */}
+              {activeTab === 'passwords' && isAdmin && (
+                <NeighborPasswordsView
+                  units={units}
+                  lang={lang}
+                  onChanged={refreshState}
+                  onToast={showToast}
+                />
               )}
 
               {/* CAMPAIGNS (ADMIN) */}
@@ -1542,15 +1561,6 @@ export default function App() {
             </form>
           </div>
         </div>
-      )}
-
-      {passwordsModalOpen && isAdmin && (
-        <NeighborPasswordsModal
-          units={units}
-          lang={lang}
-          onClose={() => setPasswordsModalOpen(false)}
-          onChanged={refreshState}
-        />
       )}
 
       {accessKeysModalOpen && isAdmin && (

@@ -185,22 +185,39 @@ export const api = {
           body: JSON.stringify(patch),
         }),
 
-  resetTenantPassword: (lotNumber: number, newPassword: string, autoGenerate = false) =>
+  resetTenantPassword: (
+    lotNumber: number,
+    newPassword: string,
+    autoGenerate = false,
+    options?: { passwordLength?: number; includeSymbols?: boolean }
+  ) =>
     backendMode === 'firebase'
-      ? firebasePortalApi.resetTenantPassword(lotNumber, newPassword, autoGenerate)
+      ? firebasePortalApi.resetTenantPassword(lotNumber, newPassword, autoGenerate, options)
       : apiRequest<TenantPasswordResult>(`/api/condo/units/${lotNumber}/reset-password`, {
           method: 'POST',
-          body: JSON.stringify({ newPassword, autoGenerate }),
+          body: JSON.stringify({
+            newPassword,
+            autoGenerate,
+            passwordLength: options?.passwordLength,
+            includeSymbols: options?.includeSymbols,
+          }),
         }),
 
-  generatePasswordsBatch: (forceAll = false) =>
+  generatePasswordsBatch: (
+    forceAll = false,
+    options?: { passwordLength?: number; includeSymbols?: boolean }
+  ) =>
     backendMode === 'firebase'
-      ? firebasePortalApi.generatePasswordsBatch(forceAll)
+      ? firebasePortalApi.generatePasswordsBatch(forceAll, options)
       : apiRequest<{ passwords: GeneratedNeighborPassword[]; skipped: number[] }>(
           '/api/condo/passwords/generate-batch',
           {
             method: 'POST',
-            body: JSON.stringify({ forceAll }),
+            body: JSON.stringify({
+              forceAll,
+              passwordLength: options?.passwordLength,
+              includeSymbols: options?.includeSymbols,
+            }),
           }
         ),
 

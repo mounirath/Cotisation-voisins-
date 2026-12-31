@@ -643,13 +643,15 @@ export function verifyAccessKey(rawKey: string, storedHash?: string | null): boo
 }
 
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+const PASSWORD_SYMBOLS = '!@#$%&*?';
 
-export function generateTenantPassword(length = 10): string {
+export function generateTenantPassword(length = 10, includeSymbols = false): string {
   const safeLen = Math.max(8, Math.min(24, Math.floor(length)));
+  const alphabet = includeSymbols ? PASSWORD_ALPHABET + PASSWORD_SYMBOLS : PASSWORD_ALPHABET;
   const bytes = crypto.randomBytes(safeLen);
   let pwd = '';
   for (let i = 0; i < safeLen; i++) {
-    pwd += PASSWORD_ALPHABET[bytes[i] % PASSWORD_ALPHABET.length];
+    pwd += alphabet[bytes[i] % alphabet.length];
   }
   return pwd;
 }

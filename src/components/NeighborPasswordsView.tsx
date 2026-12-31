@@ -1,0 +1,547 @@
+import { useState } from 'react';
+import {
+  Check,
+  Copy,
+  Dices,
+  Download,
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
+import { api, getBackendMode } from '../services/apiClient';
+import type { LangCode } from '../types/condo';
+import type { GeneratedNeighborPassword, PortalUnit } from '../types/portal';
+
+const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+const PASSWORD_SYMBOLS = '!@#$%&*?';
+
+function generateLocalPassword(length: number, includeSymbols: boolean): string {
+  const safeLen = Math.max(8, Math.min(24, Math.floor(length)));
+  const alphabet = includeSymbols ? PASSWORD_ALPHABET + PASSWORD_SYMBOLS : PASSWORD_ALPHABET;
+  const rnd = new Uint8Array(safeLen);
+  crypto.getRandomValues(rnd);
+  let pwd = '';
+  for (let i = 0; i < safeLen; i++) {
+    pwd += alphabet[rnd[i] % alphabet.length];
+  }
+  return pwd;
+}
+
+interface NeighborPasswordsViewProps {
+  units: PortalUnit[];
+  lang: LangCode;
+  onChanged: () => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export function NeighborPasswordsView({
+  units,
+  lang,
+  onChanged,
+  onToast,
+}: NeighborPasswordsViewProps) {
+  const [passwordLength, setPasswordLength] = useState<number>(10);
+  const [includeSymbols, setIncludeSymbols] = useState<boolean>(false);
+  const [busy, setBusy] = useState(false);
+  const [rowBusyLot, setRowBusyLot] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [generatedMap, setGeneratedMap] = useState<Map<number, GeneratedNeighborPassword>>(
+    () => new Map()
+  );
+  const [skippedLots, setSkippedLots] = useState<number[]>([]);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [draftPasswords, setDraftPasswords] = useState<Record<number, string>>({});
+  const [showDrafts, setShowDrafts] = useState<Record<number, boolean>>({});
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'missing'>('all');
+
+  const isFirebase = getBackendMode() === 'firebase';
+  const activeCount = units.filter((u) => u.hasPassword).length;
+  const missingCount = units.length - activeCount;
+  const generatedList = Array.from(generatedMap.values()).sort((a, b) => a.lotNumber - b.lotNumber);
+
+  const filteredUnits = units.filter((u) => {
+    if (statusFilter === 'active' && !u.hasPassword) return false;
+    if (statusFilter === 'missing' && u.hasPassword) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(u.lotNumber).includes(q.replace('#', '')) ||
+      u.ownerName.toLowerCase().includes(q)
+    );
+  });
+
+  const copyText = async (text: string, id: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handlePreviewRandom = (lotNumber: number) => {
+    const pwd = generateLocalPassword(passwordLength, includeSymbols);
+    setDraftPasswords((prev) => ({ ...prev, [lotNumber]: pwd }));
+    setShowDrafts((prev) => ({ ...prev, [lotNumber]: true }));
+  };
+
+  const handleBatch = async (forceAll: boolean) => {
+    setBusy(true);
+    setError(null);
+    setSkippedLots([]);
+    try {
+      const res = await api.generatePasswordsBatch(forceAll, {
+        passwordLength,
+        includeSymbols,
+      });
+      setGeneratedMap((prev) => {
+        const next = new Map(prev);
+        for (const item of res.passwords) {
+          next.set(item.lotNumber, item);
+        }
+        return next;
+      });
+      if (Array.isArray(res.skipped) && res.skipped.length > 0) {
+        setSkippedLots(res.skipped);
+      }
+      await onChanged();
+      onToast(
+        lang === 'fr'
+          ? `${res.passwords.length} mot(s) de passe généré(s).`
+          : `تم توليد ${res.passwords.length} كلمة مرور.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la génération.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSingleAuto = async (unit: PortalUnit) => {
+    setRowBusyLot(unit.lotNumber);
+    setError(null);
+    try {
+      const res = await api.resetTenantPassword(unit.lotNumber, '', true, {
+        passwordLength,
+        includeSymbols,
+      });
+      if (res.password) {
+        setGeneratedMap((prev) => {
+          const next = new Map(prev);
+          next.set(unit.lotNumber, {
+            unitId: unit.unitId,
+            lotNumber: unit.lotNumber,
+            ownerName: unit.ownerName,
+            password: res.password!,
+            createdAt: res.createdAt || new Date().toISOString(),
+          });
+          return next;
+        });
+      }
+      await onChanged();
+      onToast(
+        lang === 'fr'
+          ? `Mot de passe généré pour Lot #${unit.lotNumber}.`
+          : `تم توليد كلمة مرور للشقة #${unit.lotNumber}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la génération.');
+    } finally {
+      setRowBusyLot(null);
+    }
+  };
+
+  const handleSingleManual = async (unit: PortalUnit) => {
+    const val = (draftPasswords[unit.lotNumber] || '').trim();
+    if (val.length < 6) {
+      setError(
+        lang === 'fr'
+          ? `Le mot de passe du lot #${unit.lotNumber} doit contenir au moins 6 caractères.`
+          : `يجب أن تحتوي كلمة مرور الشقة #${unit.lotNumber} على 6 أحرف على الأقل.`
+      );
+      return;
+    }
+    setRowBusyLot(unit.lotNumber);
+    setError(null);
+    try {
+      await api.resetTenantPassword(unit.lotNumber, val, false);
+      setGeneratedMap((prev) => {
+        const next = new Map(prev);
+        next.set(unit.lotNumber, {
+          unitId: unit.unitId,
+          lotNumber: unit.lotNumber,
+          ownerName: unit.ownerName,
+          password: val,
+          createdAt: new Date().toISOString(),
+        });
+        return next;
+      });
+      setDraftPasswords((prev) => ({ ...prev, [unit.lotNumber]: '' }));
+      await onChanged();
+      onToast(
+        lang === 'fr'
+          ? `Mot de passe enregistré pour Lot #${unit.lotNumber}.`
+          : `تم حفظ كلمة مرور الشقة #${unit.lotNumber}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de l’enregistrement.');
+    } finally {
+      setRowBusyLot(null);
+    }
+  };
+
+  const handleDownloadCsv = () => {
+    const header = ['Lot', 'Voisin', 'Mot de passe'];
+    const lines = [
+      header.join(';'),
+      ...generatedList.map((g) =>
+        [`#${g.lotNumber}`, (g.ownerName || '').replace(/;/g, ' '), g.password].join(';')
+      ),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mots_de_passe_batiment54.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopyAll = () => {
+    const text = generatedList
+      .map((g) => `Lot #${g.lotNumber}${g.ownerName ? ` (${g.ownerName})` : ''} : ${g.password}`)
+      .join('\n');
+    void copyText(text, 'all');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs text-slate-500 mb-1">
+            {lang === 'fr'
+              ? 'Administration · 40 voisins (#1 à #40)'
+              : 'الإدارة · 40 جاراً (#1 إلى #40)'}
+          </p>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
+            <LockKeyhole className="w-6 h-6 text-[#0F766E]" />
+            {lang === 'fr' ? 'Générateur de mots de passe' : 'مولّد كلمات المرور'}
+          </h1>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={busy || missingCount === 0}
+            onClick={() => void handleBatch(false)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-50 rounded-lg cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {busy
+              ? lang === 'fr'
+                ? 'Génération en cours...'
+                : 'جارٍ التوليد...'
+              : lang === 'fr'
+              ? `Générer pour les lots sans mot de passe (${missingCount})`
+              : `توليد للشقق بدون كلمة مرور (${missingCount})`}
+          </button>
+          {!isFirebase && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleBatch(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              {lang === 'fr' ? 'Régénérer les 40' : 'إعادة توليد الجميع (40)'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* KPIs + Generator Options */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-5 grid grid-cols-3 gap-3">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+            <p className="text-2xl font-bold text-slate-900 tabular-nums">{units.length}</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {lang === 'fr' ? 'Total lots' : 'إجمالي الشقق'}
+            </p>
+          </div>
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-center">
+            <p className="text-2xl font-bold text-emerald-800 tabular-nums">{activeCount}</p>
+            <p className="text-[11px] font-medium text-emerald-700 mt-0.5">
+              {lang === 'fr' ? 'Actifs' : 'مفعّلة'}
+            </p>
+          </div>
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
+            <p className="text-2xl font-bold text-amber-800 tabular-nums">{missingCount}</p>
+            <p className="text-[11px] font-medium text-amber-700 mt-0.5">
+              {lang === 'fr' ? 'Manquants' : 'ناقصة'}
+            </p>
+          </div>
+        </div>
+
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-slate-800">
+              {lang === 'fr' ? 'Paramètres du générateur' : 'إعدادات المولّد'}
+            </p>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+              <label className="inline-flex items-center gap-2">
+                <span>{lang === 'fr' ? 'Longueur :' : 'الطول:'}</span>
+                <select
+                  value={passwordLength}
+                  onChange={(e) => setPasswordLength(Number(e.target.value))}
+                  className="px-2.5 py-1 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value={8}>8 {lang === 'fr' ? 'caractères' : 'أحرف'}</option>
+                  <option value={10}>10 {lang === 'fr' ? 'caractères' : 'أحرف'}</option>
+                  <option value={12}>12 {lang === 'fr' ? 'caractères' : 'أحرف'}</option>
+                  <option value={16}>16 {lang === 'fr' ? 'caractères' : 'أحرف'}</option>
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeSymbols}
+                  onChange={(e) => setIncludeSymbols(e.target.checked)}
+                  className="rounded border-slate-300 text-[#0F766E] focus:ring-[#0F766E]"
+                />
+                <span>{lang === 'fr' ? 'Inclure symboles (!@#$%&*?)' : 'إدراج رموز (!@#$%&*?)'}</span>
+              </label>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500 max-w-xs">
+            {lang === 'fr'
+              ? 'Les mots de passe générés sont chiffrés immédiatement et ne sont jamais conservés en clair.'
+              : 'يتم تشفير كلمات المرور فوراً ولا تُحفظ كنص مكشوف أبداً.'}
+          </p>
+        </div>
+      </div>
+
+      {error && (
+        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-2.5 leading-relaxed">
+          {error}
+        </p>
+      )}
+
+      {skippedLots.length > 0 && (
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 leading-relaxed">
+          {lang === 'fr'
+            ? `Lots déjà existants ignorés sur Firebase : #${skippedLots.join(', #')}. Modifiez-les depuis la console Firebase si nécessaire.`
+            : `تم تخطي الشقق المفعّلة مسبقاً على Firebase: #${skippedLots.join(', #')}.`}
+        </p>
+      )}
+
+      {generatedList.length > 0 && (
+        <div className="bg-teal-50/70 border border-teal-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs">
+            <p className="font-semibold text-slate-900">
+              {lang === 'fr'
+                ? `${generatedList.length} mot(s) de passe généré(s) pendant cette session`
+                : `تم توليد ${generatedList.length} كلمة مرور في هذه الجلسة`}
+            </p>
+            <p className="text-[11px] text-amber-800 mt-0.5">
+              {lang === 'fr'
+                ? 'Copiez-les ou exportez le fichier CSV maintenant : ils ne seront plus affichés après actualisation.'
+                : 'انسخها أو صدّر ملف CSV الآن: لن تظهر مجدداً بعد تحديث الصفحة.'}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={handleCopyAll}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white border border-teal-200 hover:bg-teal-50 rounded-lg cursor-pointer"
+            >
+              {copiedId === 'all' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-700" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              {lang === 'fr' ? 'Copier tout' : 'نسخ الكل'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadCsv}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {lang === 'fr' ? 'Exporter CSV' : 'تصدير CSV'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Search & Filter */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap gap-3">
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={
+            lang === 'fr'
+              ? 'Rechercher un voisin par numéro (#1 à #40) ou nom...'
+              : 'ابحث برقم الشقة (#1 إلى #40) أو الاسم...'
+          }
+          className="flex-1 min-w-[220px] px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+        />
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+          className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+        >
+          <option value="all">{lang === 'fr' ? 'Tous les lots (40)' : 'جميع الشقق (40)'}</option>
+          <option value="active">{lang === 'fr' ? 'Avec mot de passe' : 'بكلمة مرور'}</option>
+          <option value="missing">{lang === 'fr' ? 'Sans mot de passe' : 'بدون كلمة مرور'}</option>
+        </select>
+      </div>
+
+      {/* 40 Neighbors Password Generator Table */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+              <th className="py-3 px-4 text-start">#</th>
+              <th className="py-3 px-4 text-start">{lang === 'fr' ? 'Voisin' : 'الجار'}</th>
+              <th className="py-3 px-4 text-start">{lang === 'fr' ? 'Statut' : 'الحالة'}</th>
+              <th className="py-3 px-4 text-start">
+                {lang === 'fr' ? 'Mot de passe généré (session)' : 'كلمة المرور المولّدة'}
+              </th>
+              <th className="py-3 px-4 text-end">
+                {lang === 'fr' ? 'Générer / Enregistrer' : 'توليد / حفظ'}
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filteredUnits.map((u) => {
+              const fresh = generatedMap.get(u.lotNumber);
+              const rowBusy = rowBusyLot === u.lotNumber || busy;
+              const show = Boolean(showDrafts[u.lotNumber]);
+              return (
+                <tr key={u.unitId} className="hover:bg-slate-50/70">
+                  <td className="py-3 px-4 font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                    #{u.lotNumber}
+                  </td>
+                  <td className="py-3 px-4">
+                    <p className="font-medium text-slate-900 text-xs sm:text-sm">{u.ownerName}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {u.building} · {u.floor}
+                    </p>
+                  </td>
+                  <td className="py-3 px-4 text-xs whitespace-nowrap">
+                    {u.hasPassword ? (
+                      <span className="text-emerald-700 font-semibold">
+                        {lang === 'fr' ? 'Actif' : 'مفعّل'}
+                      </span>
+                    ) : (
+                      <span className="text-amber-700 font-medium">
+                        {lang === 'fr' ? 'À créer' : 'غير مفعّل'}
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-3 px-4 text-xs whitespace-nowrap">
+                    {fresh ? (
+                      <div className="inline-flex items-center gap-2">
+                        <code className="font-mono font-semibold text-[#0F766E] bg-teal-50 border border-teal-200 px-2 py-1 rounded">
+                          {fresh.password}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => void copyText(fresh.password, u.unitId)}
+                          className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                          aria-label="Copier"
+                        >
+                          {copiedId === u.unitId ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
+                  </td>
+                  <td className="py-3 px-4">
+                    <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                      <div className="relative">
+                        <input
+                          type={show ? 'text' : 'password'}
+                          value={draftPasswords[u.lotNumber] || ''}
+                          onChange={(e) =>
+                            setDraftPasswords((prev) => ({
+                              ...prev,
+                              [u.lotNumber]: e.target.value,
+                            }))
+                          }
+                          placeholder={lang === 'fr' ? 'Min. 6 car...' : '6 أحرف على الأقل...'}
+                          className="w-36 sm:w-40 pe-7 ps-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowDrafts((prev) => ({
+                              ...prev,
+                              [u.lotNumber]: !prev[u.lotNumber],
+                            }))
+                          }
+                          aria-label="Afficher"
+                          className="absolute inset-y-0 end-0 px-2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          {show ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewRandom(u.lotNumber)}
+                        title={
+                          lang === 'fr'
+                            ? 'Remplir avec un mot de passe aléatoire'
+                            : 'تعبئة بكلمة مرور عشوائية'
+                        }
+                        className="p-1.5 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                      >
+                        <Dices className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={rowBusy}
+                        onClick={() => void handleSingleManual(u)}
+                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                      >
+                        {lang === 'fr' ? 'Enregistrer' : 'حفظ'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={rowBusy}
+                        onClick={() => void handleSingleAuto(u)}
+                        title={
+                          lang === 'fr'
+                            ? 'Générer et enregistrer en 1 clic'
+                            : 'توليد وحفظ بنقرة واحدة'
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 border border-teal-200 disabled:opacity-50 rounded-lg cursor-pointer"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        {lang === 'fr' ? 'Auto' : 'تلقائي'}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

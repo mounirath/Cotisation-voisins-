@@ -119,16 +119,18 @@ async function buildAccessKey(lotNumber: number): Promise<{ plainKey: string; ke
 }
 
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+const PASSWORD_SYMBOLS = '!@#$%&*?';
 const ADMIN_PROVISIONED_KEY_HASH = '0'.repeat(64);
 const SECONDARY_APP_NAME = 'admin-tenant-provisioning';
 
-function buildTenantPassword(length = 10): string {
+function buildTenantPassword(length = 10, includeSymbols = false): string {
   const safeLen = Math.max(8, Math.min(24, Math.floor(length)));
+  const alphabet = includeSymbols ? PASSWORD_ALPHABET + PASSWORD_SYMBOLS : PASSWORD_ALPHABET;
   const rnd = new Uint8Array(safeLen);
   crypto.getRandomValues(rnd);
   let pwd = '';
   for (let i = 0; i < safeLen; i++) {
-    pwd += PASSWORD_ALPHABET[rnd[i] % PASSWORD_ALPHABET.length];
+    pwd += alphabet[rnd[i] % alphabet.length];
   }
   return pwd;
 }
@@ -928,7 +930,12 @@ export const firebasePortalApi = {
     return next;
   },
 
-  resetTenantPassword: async (lotNumber: number, newPassword: string, autoGenerate = false) => {
+  resetTenantPassword: async (
+    lotNumber: number,
+    newPassword: string,
+    autoGenerate = false,
+    options?: { passwordLength?: number; includeSymbols?: boolean }
+  ) => {
     const lot = Math.max(1, Math.min(40, Math.floor(lotNumber)));
     const unitId = unitIdFromLot(lot);
     const email = tenantEmailFromLot(lot);
@@ -939,7 +946,9 @@ export const firebasePortalApi = {
         'Sur Firebase, veuillez saisir ou générer un mot de passe (min. 6 caractères). La suppression d’un compte existant se fait dans la console Firebase.'
       );
     }
-    const targetPassword = autoGenerate ? buildTenantPassword(10) : trimmed;
+    const targetPassword = autoGenerate
+      ? buildTenantPassword(options?.passwordLength || 10, Boolean(options?.includeSymbols))
+      : trimmed;
     if (targetPassword.length < 6) {
       throw new Error('Le mot de passe doit contenir au moins 6 caractères.');
     }
@@ -1004,7 +1013,10 @@ export const firebasePortalApi = {
     };
   },
 
-  generatePasswordsBatch: async (forceAll = false) => {
+  generatePasswordsBatch: async (
+    forceAll = false,
+    options?: { passwordLength?: number; includeSymbols?: boolean }
+  ) => {
     const [unitsSnap, keysSnap] = await Promise.all([
       getDocs(query(collection(db, 'portalUnits'), orderBy('lotNumber', 'asc'), limit(40))),
       getDocs(query(collection(db, 'portalAccessKeys'), limit(40))),
@@ -1031,7 +1043,10 @@ export const firebasePortalApi = {
         continue;
       }
       const email = tenantEmailFromLot(lot);
-      const generated = buildTenantPassword(10);
+      const generated = buildTenantPassword(
+        options?.passwordLength || 10,
+        Boolean(options?.includeSymbols)
+      );
       try {
         const cred = await createUserWithEmailAndPassword(secondaryAuth, email, generated);
         const createdUid = cred.user.uid;

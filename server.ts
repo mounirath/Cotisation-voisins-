@@ -748,11 +748,13 @@ app.post('/api/condo/units/:lotNumber/reset-password', requireAdmin, (req: Authe
     return;
   }
   const autoGenerate = Boolean(req.body?.autoGenerate);
+  const passwordLength = Number(req.body?.passwordLength) || 10;
+  const includeSymbols = Boolean(req.body?.includeSymbols);
   const rawNewPassword = String(req.body?.newPassword || '');
   const now = new Date().toISOString();
 
   if (autoGenerate) {
-    const generated = generateTenantPassword(10);
+    const generated = generateTenantPassword(passwordLength, includeSymbols);
     unit.tenantPasswordHash = hashPassword(generated);
     unit.accessKeyHash = null;
     unit.accessKeyStatus = 'used';
@@ -815,6 +817,8 @@ app.post('/api/condo/units/:lotNumber/reset-password', requireAdmin, (req: Authe
 app.post('/api/condo/passwords/generate-batch', requireAdmin, (req: AuthedRequest, res) => {
   const db = getDb();
   const forceAll = Boolean(req.body?.forceAll);
+  const passwordLength = Number(req.body?.passwordLength) || 10;
+  const includeSymbols = Boolean(req.body?.includeSymbols);
   const now = new Date().toISOString();
   const passwords: Array<{
     unitId: string;
@@ -828,7 +832,7 @@ app.post('/api/condo/passwords/generate-batch', requireAdmin, (req: AuthedReques
     if (!forceAll && unit.tenantPasswordHash) {
       continue;
     }
-    const generated = generateTenantPassword(10);
+    const generated = generateTenantPassword(passwordLength, includeSymbols);
     unit.tenantPasswordHash = hashPassword(generated);
     unit.accessKeyHash = null;
     unit.accessKeyStatus = 'used';
