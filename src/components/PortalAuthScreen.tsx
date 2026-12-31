@@ -182,8 +182,8 @@ export function PortalAuthScreen({
             </p>
             <h1 className="text-3xl lg:text-5xl font-bold leading-tight mb-4 max-w-2xl [text-wrap:balance]">
               {lang === 'fr'
-                ? 'Gestion des travaux, cotisations et vie du bâtiment'
-                : 'تسيير الأشغال والاشتراكات والتواصل بين الجيران'}
+                ? 'Pour plus de transparence — Gestion des travaux, cotisations et vie du bâtiment'
+                : 'لمزيد من الشفافية — تسيير الأشغال والاشتراكات والتواصل بين الجيران'}
             </h1>
             <p className="text-sm lg:text-base text-slate-200 leading-relaxed max-w-xl mb-8">
               {lang === 'fr'
