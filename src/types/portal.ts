@@ -41,6 +41,24 @@ export interface GeneratedAccessKey {
   createdAt: string;
 }
 
+export interface GeneratedNeighborPassword {
+  unitId: string;
+  lotNumber: number;
+  ownerName?: string;
+  password: string;
+  createdAt: string;
+}
+
+export interface TenantPasswordResult {
+  ok: boolean;
+  hasPassword: boolean;
+  unitId?: string;
+  lotNumber?: number;
+  ownerName?: string;
+  password?: string;
+  createdAt?: string;
+}
+
 export interface PortalUnit {
   unitId: string;
   lotNumber: number;

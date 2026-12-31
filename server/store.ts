@@ -640,6 +640,18 @@ export function verifyAccessKey(rawKey: string, storedHash?: string | null): boo
   return crypto.timingSafeEqual(computed, expected);
 }
 
+const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+
+export function generateTenantPassword(length = 10): string {
+  const safeLen = Math.max(8, Math.min(24, Math.floor(length)));
+  const bytes = crypto.randomBytes(safeLen);
+  let pwd = '';
+  for (let i = 0; i < safeLen; i++) {
+    pwd += PASSWORD_ALPHABET[bytes[i] % PASSWORD_ALPHABET.length];
+  }
+  return pwd;
+}
+
 export function sanitizeUnitForTenant(unit: ServerUnit, isSelf: boolean, isAdmin = false) {
   const base = {
     unitId: unit.unitId,

@@ -2,6 +2,7 @@ import { firebasePortalApi } from './firebasePortalClient';
 import type {
   ChatAttachment,
   GeneratedAccessKey,
+  GeneratedNeighborPassword,
   InboxContact,
   OnlineUser,
   PortalAnnouncement,
@@ -12,6 +13,7 @@ import type {
   PortalSettings,
   PortalStateResponse,
   PortalUser,
+  TenantPasswordResult,
 } from '../types/portal';
 
 // Token lives strictly in JS memory (never localStorage or sessionStorage)
@@ -182,13 +184,24 @@ export const api = {
           body: JSON.stringify(patch),
         }),
 
-  resetTenantPassword: (lotNumber: number, newPassword: string) =>
+  resetTenantPassword: (lotNumber: number, newPassword: string, autoGenerate = false) =>
     backendMode === 'firebase'
-      ? firebasePortalApi.resetTenantPassword(lotNumber, newPassword)
-      : apiRequest<{ ok: boolean }>(`/api/condo/units/${lotNumber}/reset-password`, {
+      ? firebasePortalApi.resetTenantPassword(lotNumber, newPassword, autoGenerate)
+      : apiRequest<TenantPasswordResult>(`/api/condo/units/${lotNumber}/reset-password`, {
           method: 'POST',
-          body: JSON.stringify({ newPassword }),
+          body: JSON.stringify({ newPassword, autoGenerate }),
         }),
+
+  generatePasswordsBatch: (forceAll = false) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.generatePasswordsBatch(forceAll)
+      : apiRequest<{ passwords: GeneratedNeighborPassword[]; skipped: number[] }>(
+          '/api/condo/passwords/generate-batch',
+          {
+            method: 'POST',
+            body: JSON.stringify({ forceAll }),
+          }
+        ),
 
   generateAccessKey: (lotNumber: number) =>
     backendMode === 'firebase'

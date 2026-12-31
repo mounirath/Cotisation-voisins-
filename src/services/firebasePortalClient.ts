@@ -1,7 +1,11 @@
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   EmailAuthProvider,
   createUserWithEmailAndPassword,
+  getAuth,
+  inMemoryPersistence,
   reauthenticateWithCredential,
+  setPersistence,
   signInWithEmailAndPassword,
   signOut,
   updatePassword,
@@ -25,6 +29,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db } from '../lib/firebase';
 import type { CurrencyCode, ExpenseCategory, PaymentUnitStatus } from '../types/condo';
 import type {
@@ -111,6 +116,29 @@ async function buildAccessKey(lotNumber: number): Promise<{ plainKey: string; ke
     keyHash,
     keyHint: `••••${code.slice(-4)}`,
   };
+}
+
+const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+const ADMIN_PROVISIONED_KEY_HASH = '0'.repeat(64);
+const SECONDARY_APP_NAME = 'admin-tenant-provisioning';
+
+function buildTenantPassword(length = 10): string {
+  const safeLen = Math.max(8, Math.min(24, Math.floor(length)));
+  const rnd = new Uint8Array(safeLen);
+  crypto.getRandomValues(rnd);
+  let pwd = '';
+  for (let i = 0; i < safeLen; i++) {
+    pwd += PASSWORD_ALPHABET[rnd[i] % PASSWORD_ALPHABET.length];
+  }
+  return pwd;
+}
+
+async function getSecondaryAuth() {
+  const existing = getApps().find((a) => a.name === SECONDARY_APP_NAME);
+  const secondaryApp = existing ? getApp(SECONDARY_APP_NAME) : initializeApp(firebaseConfig, SECONDARY_APP_NAME);
+  const secondaryAuth = getAuth(secondaryApp);
+  await setPersistence(secondaryAuth, inMemoryPersistence);
+  return secondaryAuth;
 }
 
 function safeHttpsUrl(raw?: string | null): string {
@@ -880,10 +908,167 @@ export const firebasePortalApi = {
     return next;
   },
 
-  resetTenantPassword: async (_lotNumber: number, _newPassword: string) => {
-    throw new Error(
-      'Sur Firebase, la réinitialisation du mot de passe d’un locataire se fait depuis la console Firebase (Authentication).'
-    );
+  resetTenantPassword: async (lotNumber: number, newPassword: string, autoGenerate = false) => {
+    const lot = Math.max(1, Math.min(40, Math.floor(lotNumber)));
+    const unitId = unitIdFromLot(lot);
+    const email = tenantEmailFromLot(lot);
+    const trimmed = newPassword.trim();
+
+    if (!autoGenerate && !trimmed) {
+      throw new Error(
+        'Sur Firebase, veuillez saisir ou générer un mot de passe (min. 6 caractères). La suppression d’un compte existant se fait dans la console Firebase.'
+      );
+    }
+    const targetPassword = autoGenerate ? buildTenantPassword(10) : trimmed;
+    if (targetPassword.length < 6) {
+      throw new Error('Le mot de passe doit contenir au moins 6 caractères.');
+    }
+
+    const unitRef = doc(db, 'portalUnits', unitId);
+    const unitSnap = await getDoc(unitRef);
+    const ownerName = unitSnap.exists()
+      ? String(unitSnap.data().ownerName || `Voisin Lot #${lot}`)
+      : `Voisin Lot #${lot}`;
+
+    const secondaryAuth = await getSecondaryAuth();
+    let createdUid = '';
+    try {
+      const cred = await createUserWithEmailAndPassword(secondaryAuth, email, targetPassword);
+      createdUid = cred.user.uid;
+      await signOut(secondaryAuth).catch(() => {});
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        throw new Error(
+          `Le lot #${lot} possède déjà un mot de passe actif sur Firebase. Pour le modifier, utilisez la console Firebase (Authentication → Users → ${email}).`
+        );
+      }
+      throw mapAuthError(err);
+    }
+
+    const now = serverTimestamp();
+    const isoNow = new Date().toISOString();
+    const prevKeySnap = await getDoc(doc(db, 'portalAccessKeys', unitId));
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'portalTenants', createdUid), {
+      uid: createdUid,
+      unitId,
+      lotNumber: lot,
+      fullName: ownerName,
+      email,
+      keyHash: ADMIN_PROVISIONED_KEY_HASH,
+      createdAt: now,
+    });
+    if (prevKeySnap.exists()) {
+      const prevHash = String(prevKeySnap.data().keyHash || '');
+      batch.update(doc(db, 'portalAccessKeys', unitId), { status: 'used', usedAt: now });
+      if (prevHash && prevHash !== ADMIN_PROVISIONED_KEY_HASH) {
+        batch.update(doc(db, 'portalKeyClaims', prevHash), { status: 'used', usedAt: now });
+      }
+    }
+    batch.update(unitRef, {
+      hasPassword: true,
+      updatedAt: now,
+    });
+    await batch.commit();
+    await addAudit('set_tenant_password', 'unit', unitId, `Mot de passe locataire créé par l’administration pour Lot #${lot}.`);
+
+    return {
+      ok: true,
+      hasPassword: true,
+      unitId,
+      lotNumber: lot,
+      ownerName,
+      password: autoGenerate ? targetPassword : undefined,
+      createdAt: isoNow,
+    };
+  },
+
+  generatePasswordsBatch: async (forceAll = false) => {
+    const [unitsSnap, keysSnap] = await Promise.all([
+      getDocs(query(collection(db, 'portalUnits'), orderBy('lotNumber', 'asc'), limit(40))),
+      getDocs(query(collection(db, 'portalAccessKeys'), limit(40))),
+    ]);
+    const keyMap = new Map<string, Record<string, unknown>>();
+    for (const kd of keysSnap.docs) keyMap.set(kd.id, kd.data());
+
+    const secondaryAuth = await getSecondaryAuth();
+    const passwords: Array<{
+      unitId: string;
+      lotNumber: number;
+      ownerName: string;
+      password: string;
+      createdAt: string;
+    }> = [];
+    const skipped: number[] = [];
+
+    for (const ud of unitsSnap.docs) {
+      const u = ud.data();
+      const unitId = String(u.unitId);
+      const lot = Number(u.lotNumber);
+      const ownerName = String(u.ownerName || `Voisin Lot #${lot}`);
+      if (!forceAll && Boolean(u.hasPassword)) {
+        continue;
+      }
+      const email = tenantEmailFromLot(lot);
+      const generated = buildTenantPassword(10);
+      try {
+        const cred = await createUserWithEmailAndPassword(secondaryAuth, email, generated);
+        const createdUid = cred.user.uid;
+        await signOut(secondaryAuth).catch(() => {});
+
+        const now = serverTimestamp();
+        const isoNow = new Date().toISOString();
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'portalTenants', createdUid), {
+          uid: createdUid,
+          unitId,
+          lotNumber: lot,
+          fullName: ownerName,
+          email,
+          keyHash: ADMIN_PROVISIONED_KEY_HASH,
+          createdAt: now,
+        });
+        const existingKey = keyMap.get(unitId);
+        if (existingKey?.keyHash) {
+          const prevHash = String(existingKey.keyHash);
+          batch.update(doc(db, 'portalAccessKeys', unitId), { status: 'used', usedAt: now });
+          if (prevHash !== ADMIN_PROVISIONED_KEY_HASH) {
+            batch.update(doc(db, 'portalKeyClaims', prevHash), { status: 'used', usedAt: now });
+          }
+        }
+        batch.update(doc(db, 'portalUnits', unitId), {
+          hasPassword: true,
+          updatedAt: now,
+        });
+        await batch.commit();
+
+        passwords.push({
+          unitId,
+          lotNumber: lot,
+          ownerName,
+          password: generated,
+          createdAt: isoNow,
+        });
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/email-already-in-use') {
+          skipped.push(lot);
+          continue;
+        }
+        throw mapAuthError(err);
+      }
+    }
+
+    if (passwords.length > 0) {
+      await addAudit(
+        'generate_tenant_passwords_batch',
+        'unit',
+        'batch',
+        `Création groupée de ${passwords.length} mot(s) de passe locataire.`
+      );
+    }
+    return { passwords, skipped };
   },
 
   generateAccessKey: async (lotNumber: number) => {

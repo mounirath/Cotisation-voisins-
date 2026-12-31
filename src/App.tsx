@@ -4,16 +4,20 @@ import {
   Check,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   Globe,
   Inbox,
   KeyRound,
   LayoutDashboard,
+  LockKeyhole,
   LogOut,
   Megaphone,
   Menu,
   MessageSquare,
   Plus,
   Settings,
+  Sparkles,
   Users,
   Wallet,
   Wrench,
@@ -56,6 +60,7 @@ import { AnnouncementsView } from './components/AnnouncementsView';
 import { ChatAndInboxView } from './components/ChatAndInboxView';
 import { AdminCredentialsCard } from './components/AdminCredentialsCard';
 import { AccessKeysModal } from './components/AccessKeysModal';
+import { NeighborPasswordsModal } from './components/NeighborPasswordsModal';
 import { PaymentStatusIndicator, UnitStatusIndicator, unitTileClasses } from './components/StatusLabel';
 import {
   BulkReminderModal,
@@ -125,9 +130,15 @@ export default function App() {
   const [neighborFilter, setNeighborFilter] = useState<'all' | 'paid' | 'partial' | 'pending' | 'overdue'>('all');
   const [selectedLot, setSelectedLot] = useState<PortalUnit | null>(null);
   const [accessKeysModalOpen, setAccessKeysModalOpen] = useState(false);
+  const [passwordsModalOpen, setPasswordsModalOpen] = useState(false);
   const [freshUnitKey, setFreshUnitKey] = useState<string | null>(null);
   const [copiedUnitKey, setCopiedUnitKey] = useState(false);
   const [keyBusy, setKeyBusy] = useState(false);
+  const [freshUnitPwd, setFreshUnitPwd] = useState<string | null>(null);
+  const [copiedUnitPwd, setCopiedUnitPwd] = useState(false);
+  const [showResetPwd, setShowResetPwd] = useState(false);
+  const [pwdBusy, setPwdBusy] = useState(false);
+  const [pwdError, setPwdError] = useState<string | null>(null);
   const [campaignModalOpen, setCampaignModalOpen] = useState(false);
   const [bulkReminderOpen, setBulkReminderOpen] = useState(false);
   const [declareOpen, setDeclareOpen] = useState(false);
@@ -359,6 +370,10 @@ export default function App() {
     setSelectedLot(u);
     setFreshUnitKey(null);
     setCopiedUnitKey(false);
+    setFreshUnitPwd(null);
+    setCopiedUnitPwd(false);
+    setShowResetPwd(false);
+    setPwdError(null);
     setEditOwner(u.ownerName);
     setEditPhone(u.phone);
     setEditEmail(u.email);
@@ -832,8 +847,15 @@ export default function App() {
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => setAccessKeysModalOpen(true)}
+                        onClick={() => setPasswordsModalOpen(true)}
                         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
+                      >
+                        <LockKeyhole className="w-3.5 h-3.5" /> {lang === 'fr' ? 'Mots de passe' : 'كلمات المرور'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAccessKeysModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F766E] bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg cursor-pointer"
                       >
                         <KeyRound className="w-3.5 h-3.5" /> {lang === 'fr' ? 'Clés d’accès' : 'مفاتيح الدخول'}
                       </button>
@@ -1361,32 +1383,151 @@ export default function App() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await api.resetTenantPassword(selectedLot.lotNumber, resetPwd);
-                setResetPwd('');
-                showToast(
-                  resetPwd
-                    ? `Nouveau mot de passe locataire défini pour Lot #${selectedLot.lotNumber}.`
-                    : `Accès locataire réinitialisé pour Lot #${selectedLot.lotNumber}.`
-                );
+                setPwdError(null);
+                setPwdBusy(true);
+                try {
+                  const res = await api.resetTenantPassword(selectedLot.lotNumber, resetPwd, false);
+                  setFreshUnitPwd(resetPwd.trim() || null);
+                  setCopiedUnitPwd(false);
+                  setSelectedLot({ ...selectedLot, hasPassword: res.hasPassword });
+                  setResetPwd('');
+                  await refreshState();
+                  showToast(
+                    res.hasPassword
+                      ? lang === 'fr'
+                        ? `Mot de passe défini pour Lot #${selectedLot.lotNumber}.`
+                        : `تم تعيين كلمة مرور الشقة #${selectedLot.lotNumber}.`
+                      : lang === 'fr'
+                      ? `Accès locataire réinitialisé pour Lot #${selectedLot.lotNumber}.`
+                      : `تم إعادة تعيين دخول الشقة #${selectedLot.lotNumber}.`
+                  );
+                } catch (err) {
+                  setPwdError(
+                    err instanceof Error ? err.message : 'Erreur lors de la mise à jour du mot de passe.'
+                  );
+                } finally {
+                  setPwdBusy(false);
+                }
               }}
-              className="space-y-2"
+              className="space-y-3"
             >
-              <p className="text-xs font-semibold text-slate-700">Mot de passe session locataire</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                  <LockKeyhole className="w-3.5 h-3.5 text-[#0F766E]" />
+                  {lang === 'fr' ? 'Créer / modifier le mot de passe voisin' : 'إنشاء / تعديل كلمة مرور الجار'}
+                </p>
+                <span className={`text-[11px] font-medium ${selectedLot.hasPassword ? 'text-emerald-700' : 'text-slate-400'}`}>
+                  {selectedLot.hasPassword
+                    ? lang === 'fr' ? 'Actif' : 'مفعّل'
+                    : lang === 'fr' ? 'Aucun mot de passe' : 'بدون كلمة مرور'}
+                </span>
+              </div>
+
+              {pwdError && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 leading-relaxed">
+                  {pwdError}
+                </p>
+              )}
+
+              {freshUnitPwd && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 bg-teal-50 border border-teal-200 rounded-lg">
+                  <code className="font-mono text-sm font-bold text-[#0F766E] tracking-wider">
+                    {freshUnitPwd}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(freshUnitPwd).catch(() => {});
+                      setCopiedUnitPwd(true);
+                      window.setTimeout(() => setCopiedUnitPwd(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#0F766E] bg-white border border-teal-200 rounded cursor-pointer"
+                  >
+                    {copiedUnitPwd ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedUnitPwd ? (lang === 'fr' ? 'Copié' : 'تم النسخ') : (lang === 'fr' ? 'Copier' : 'نسخ')}
+                  </button>
+                </div>
+              )}
+
               <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={resetPwd}
-                  onChange={(e) => setResetPwd(e.target.value)}
-                  placeholder="Nouveau mot de passe (vide = réinitialiser)"
-                  className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                />
-                <button type="submit" className="px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
-                  Appliquer
+                <div className="relative flex-1">
+                  <input
+                    type={showResetPwd ? 'text' : 'password'}
+                    value={resetPwd}
+                    onChange={(e) => setResetPwd(e.target.value)}
+                    placeholder={
+                      lang === 'fr'
+                        ? 'Mot de passe (min. 6 car.)'
+                        : 'كلمة المرور (6 أحرف على الأقل)'
+                    }
+                    className="w-full pe-8 ps-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowResetPwd((v) => !v)}
+                    aria-label="Afficher"
+                    className="absolute inset-y-0 end-0 px-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showResetPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={pwdBusy}
+                  className="px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                >
+                  {lang === 'fr' ? 'Définir' : 'حفظ'}
+                </button>
+                <button
+                  type="button"
+                  disabled={pwdBusy}
+                  onClick={async () => {
+                    setPwdError(null);
+                    setPwdBusy(true);
+                    try {
+                      const res = await api.resetTenantPassword(selectedLot.lotNumber, '', true);
+                      if (res.password) {
+                        setFreshUnitPwd(res.password);
+                        setCopiedUnitPwd(false);
+                      }
+                      setSelectedLot({ ...selectedLot, hasPassword: true });
+                      await refreshState();
+                      showToast(
+                        lang === 'fr'
+                          ? `Mot de passe généré pour Lot #${selectedLot.lotNumber}.`
+                          : `تم توليد كلمة مرور للشقة #${selectedLot.lotNumber}.`
+                      );
+                    } catch (err) {
+                      setPwdError(
+                        err instanceof Error ? err.message : 'Erreur lors de la génération.'
+                      );
+                    } finally {
+                      setPwdBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 border border-teal-200 disabled:opacity-50 rounded-lg cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {lang === 'fr' ? 'Auto' : 'تلقائي'}
                 </button>
               </div>
+              <p className="text-[11px] text-slate-500">
+                {lang === 'fr'
+                  ? 'Le mot de passe est chiffré immédiatement. Copiez-le pour le transmettre au voisin.'
+                  : 'يتم تشفير كلمة المرور فوراً. انسخها لإعطائها للجار.'}
+              </p>
             </form>
           </div>
         </div>
+      )}
+
+      {passwordsModalOpen && isAdmin && (
+        <NeighborPasswordsModal
+          units={units}
+          lang={lang}
+          onClose={() => setPasswordsModalOpen(false)}
+          onChanged={refreshState}
+        />
       )}
 
       {accessKeysModalOpen && isAdmin && (

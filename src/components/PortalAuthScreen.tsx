@@ -352,7 +352,11 @@ export function PortalAuthScreen({
                         : lang === 'fr' ? 'Activer mon lot (#1–#40)' : 'تفعيل شقتي (#1–#40)'}
                     </h2>
                     <p className="text-xs text-slate-600 mt-1">
-                      {lang === 'fr'
+                      {tenantMode === 'login'
+                        ? lang === 'fr'
+                          ? 'Connectez-vous avec votre numéro de lot et le mot de passe remis par l’administration.'
+                          : 'سجّل الدخول برقم الشقة وكلمة المرور المسلّمة من الإدارة.'
+                        : lang === 'fr'
                         ? 'Accédez aux travaux accomplis, futurs travaux, annonces et discussion.'
                         : 'اطلع على الأشغال المنجزة والمستقبلية والإعلانات والمحادثة.'}
                     </p>

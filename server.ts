@@ -14,6 +14,7 @@ import {
   createId,
   ensureDirectories,
   generateAccessKey,
+  generateTenantPassword,
   getDb,
   hashPassword,
   safeEqualStrings,
@@ -741,25 +742,113 @@ app.post('/api/condo/units/:lotNumber/reset-password', requireAdmin, (req: Authe
     res.status(404).json({ error: 'Lot introuvable.' });
     return;
   }
-  const newPassword = String(req.body?.newPassword || '');
-  if (newPassword && newPassword.length < 4) {
-    res.status(400).json({ error: 'Minimum 4 caractères.' });
+  const autoGenerate = Boolean(req.body?.autoGenerate);
+  const rawNewPassword = String(req.body?.newPassword || '');
+  const now = new Date().toISOString();
+
+  if (autoGenerate) {
+    const generated = generateTenantPassword(10);
+    unit.tenantPasswordHash = hashPassword(generated);
+    unit.accessKeyHash = null;
+    unit.accessKeyStatus = 'used';
+    unit.accessKeyUsedAt = now;
+    unit.updatedAt = now;
+    addAudit(
+      db,
+      'admin',
+      'set_tenant_password',
+      'unit',
+      unit.unitId,
+      `Mot de passe locataire créé (génération auto) pour Lot #${lotNumber}.`
+    );
+    saveDb(db);
+    broadcastAll({ type: 'condo:updated' });
+    res.json({
+      ok: true,
+      hasPassword: true,
+      unitId: unit.unitId,
+      lotNumber: unit.lotNumber,
+      ownerName: unit.ownerName,
+      password: generated,
+      createdAt: now,
+    });
     return;
   }
-  unit.tenantPasswordHash = newPassword ? hashPassword(newPassword) : null;
-  unit.updatedAt = new Date().toISOString();
+
+  if (rawNewPassword && rawNewPassword.length < 6) {
+    res.status(400).json({ error: 'Le mot de passe doit contenir au moins 6 caractères.' });
+    return;
+  }
+  unit.tenantPasswordHash = rawNewPassword ? hashPassword(rawNewPassword) : null;
+  if (rawNewPassword) {
+    unit.accessKeyHash = null;
+    unit.accessKeyStatus = 'used';
+    unit.accessKeyUsedAt = now;
+  }
+  unit.updatedAt = now;
   addAudit(
     db,
     'admin',
     'reset_tenant_password',
     'unit',
     unit.unitId,
-    newPassword
-      ? `Mot de passe locataire mis à jour pour Lot #${lotNumber}.`
+    rawNewPassword
+      ? `Mot de passe locataire créé/modifié par l’administration pour Lot #${lotNumber}.`
       : `Mot de passe locataire réinitialisé pour Lot #${lotNumber}.`
   );
   saveDb(db);
-  res.json({ ok: true });
+  broadcastAll({ type: 'condo:updated' });
+  res.json({
+    ok: true,
+    hasPassword: Boolean(rawNewPassword),
+    unitId: unit.unitId,
+    lotNumber: unit.lotNumber,
+    ownerName: unit.ownerName,
+  });
+});
+
+app.post('/api/condo/passwords/generate-batch', requireAdmin, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const forceAll = Boolean(req.body?.forceAll);
+  const now = new Date().toISOString();
+  const passwords: Array<{
+    unitId: string;
+    lotNumber: number;
+    ownerName: string;
+    password: string;
+    createdAt: string;
+  }> = [];
+
+  for (const unit of db.units) {
+    if (!forceAll && unit.tenantPasswordHash) {
+      continue;
+    }
+    const generated = generateTenantPassword(10);
+    unit.tenantPasswordHash = hashPassword(generated);
+    unit.accessKeyHash = null;
+    unit.accessKeyStatus = 'used';
+    unit.accessKeyUsedAt = now;
+    unit.updatedAt = now;
+    passwords.push({
+      unitId: unit.unitId,
+      lotNumber: unit.lotNumber,
+      ownerName: unit.ownerName,
+      password: generated,
+      createdAt: now,
+    });
+  }
+
+  addAudit(
+    db,
+    'admin',
+    'generate_tenant_passwords_batch',
+    'unit',
+    'batch',
+    `Création groupée de ${passwords.length} mot(s) de passe locataire.`
+  );
+  saveDb(db);
+  broadcastAll({ type: 'condo:updated' });
+  res.json({ passwords, skipped: [] });
 });
 
 app.post('/api/condo/campaigns', requireAdmin, (req: AuthedRequest, res) => {
