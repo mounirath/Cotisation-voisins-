@@ -16,6 +16,7 @@ import type {
   LangCode,
   Payment,
 } from '../types/condo';
+import type { GeneratedNeighborPassword } from '../types/portal';
 
 type AnyCampaign = Omit<Campaign, 'createdAt'> & { createdAt?: unknown };
 type AnyCondoSettings = Omit<CondoSettings, 'updatedAt'> & { updatedAt?: unknown };
@@ -322,3 +323,84 @@ export function downloadReceiptPdf(
 
   doc.save(`recu_${payment.receiptNumber || payment.paymentId}_lot_${payment.lotNumber}.pdf`);
 }
+
+export function exportNeighborPasswordsCsv(rows: GeneratedNeighborPassword[]) {
+  const sorted = [...rows].sort((a, b) => a.lotNumber - b.lotNumber);
+  const header = ['Lot', 'Voisin', 'Mot de passe', 'Date'];
+  const lines = [
+    header.join(';'),
+    ...sorted.map((g) =>
+      [
+        `#${g.lotNumber}`,
+        g.ownerName || `Voisin Lot #${g.lotNumber}`,
+        g.password,
+        g.createdAt ? g.createdAt.slice(0, 10) : '',
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    ),
+  ];
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  downloadBlob(blob, 'mots_de_passe_batiment54.csv');
+}
+
+export function exportNeighborPasswordsExcel(rows: GeneratedNeighborPassword[]) {
+  const sorted = [...rows].sort((a, b) => a.lotNumber - b.lotNumber);
+  const data = sorted.map((g) => ({
+    Lot: `#${g.lotNumber}`,
+    Voisin: g.ownerName || `Voisin Lot #${g.lotNumber}`,
+    'Mot de passe': g.password,
+    'Créé le': g.createdAt ? g.createdAt.slice(0, 10) : '',
+  }));
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Mots de passe');
+  XLSX.writeFile(wb, 'mots_de_passe_batiment54.xlsx');
+}
+
+export function exportNeighborPasswordsPdf(
+  rows: GeneratedNeighborPassword[],
+  condoName = 'Résidence Bâtiment 54'
+) {
+  const sorted = [...rows].sort((a, b) => a.lotNumber - b.lotNumber);
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  doc.setFillColor(15, 118, 110);
+  doc.rect(0, 0, pageWidth, 64, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(17);
+  doc.text(condoName, 32, 30);
+  doc.setFontSize(10.5);
+  doc.text('Liste des mots de passe voisins — Document confidentiel Administration', 32, 49);
+
+  doc.setTextColor(71, 85, 105);
+  doc.setFontSize(9);
+  doc.text(
+    `Généré le ${new Date().toLocaleDateString('fr-FR')} · ${sorted.length} lot(s) inclus`,
+    32,
+    84
+  );
+
+  autoTable(doc, {
+    startY: 96,
+    head: [['Lot', 'Voisin', 'Mot de passe', 'Date']],
+    body: sorted.map((g) => [
+      `#${g.lotNumber}`,
+      g.ownerName || `Voisin Lot #${g.lotNumber}`,
+      g.password,
+      g.createdAt ? g.createdAt.slice(0, 10) : '',
+    ]),
+    styles: { fontSize: 10, cellPadding: 7 },
+    headStyles: { fillColor: [15, 118, 110], textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    columnStyles: {
+      0: { cellWidth: 55, fontStyle: 'bold' },
+      2: { font: 'courier', fontStyle: 'bold', textColor: [15, 118, 110] },
+      3: { cellWidth: 85, textColor: [100, 116, 139] },
+    },
+  });
+
+  doc.save('mots_de_passe_batiment54.pdf');
+}
+

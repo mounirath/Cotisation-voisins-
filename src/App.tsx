@@ -71,7 +71,12 @@ import {
   CampaignModal,
   DeclarePaymentModal,
 } from './components/Modals';
-import { downloadReceiptPdf, exportNeighborsExcel, exportNeighborsPdf } from './utils/exports';
+import {
+  downloadReceiptPdf,
+  exportNeighborPasswordsPdf,
+  exportNeighborsExcel,
+  exportNeighborsPdf,
+} from './utils/exports';
 
 type NavTab =
   | 'dashboard'
@@ -946,6 +951,26 @@ export default function App() {
                       >
                         <LockKeyhole className="w-3.5 h-3.5" /> {lang === 'fr' ? 'Mots de passe' : 'كلمات المرور'}
                       </button>
+                      {Object.keys(sessionPasswords).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const list = Object.values(sessionPasswords);
+                            exportNeighborPasswordsPdf(list, condoName);
+                            showToast(
+                              lang === 'fr'
+                                ? `PDF téléchargé (${list.length} mot(s) de passe).`
+                                : `تم تحميل ملف PDF (${list.length}).`
+                            );
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          {lang === 'fr'
+                            ? `MDP PDF (${Object.keys(sessionPasswords).length})`
+                            : `كلمات المرور PDF (${Object.keys(sessionPasswords).length})`}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setAccessKeysModalOpen(true)}
@@ -1096,6 +1121,7 @@ export default function App() {
                 <NeighborPasswordsView
                   units={units}
                   resetRequests={passwordResetRequests}
+                  condoName={condoName}
                   lang={lang}
                   generatedMap={sessionPasswords}
                   onRecordPasswords={recordSessionPasswords}
