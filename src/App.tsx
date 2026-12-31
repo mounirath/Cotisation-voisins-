@@ -73,9 +73,9 @@ import {
 } from './components/Modals';
 import {
   downloadReceiptPdf,
-  exportNeighborPasswordsPdf,
   exportNeighborsExcel,
   exportNeighborsPdf,
+  exportRegisteredPasswordsPdf,
 } from './utils/exports';
 
 type NavTab =
@@ -951,24 +951,26 @@ export default function App() {
                       >
                         <LockKeyhole className="w-3.5 h-3.5" /> {lang === 'fr' ? 'Mots de passe' : 'كلمات المرور'}
                       </button>
-                      {Object.keys(sessionPasswords).length > 0 && (
+                      {units.some((u) => u.hasPassword || Boolean(sessionPasswords[u.lotNumber])) && (
                         <button
                           type="button"
                           onClick={() => {
-                            const list = Object.values(sessionPasswords);
-                            exportNeighborPasswordsPdf(list, condoName);
+                            const count = units.filter(
+                              (u) => u.hasPassword || Boolean(sessionPasswords[u.lotNumber])
+                            ).length;
+                            exportRegisteredPasswordsPdf(units, sessionPasswords, condoName);
                             showToast(
                               lang === 'fr'
-                                ? `PDF téléchargé (${list.length} mot(s) de passe).`
-                                : `تم تحميل ملف PDF (${list.length}).`
+                                ? `PDF des mots de passe enregistrés téléchargé (${count} lot(s)).`
+                                : `تم تحميل ملف PDF للحسابات المسجّلة (${count}).`
                             );
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
                         >
                           <Download className="w-3.5 h-3.5" />
                           {lang === 'fr'
-                            ? `MDP PDF (${Object.keys(sessionPasswords).length})`
-                            : `كلمات المرور PDF (${Object.keys(sessionPasswords).length})`}
+                            ? `MDP enregistrés (${units.filter((u) => u.hasPassword || Boolean(sessionPasswords[u.lotNumber])).length})`
+                            : `كلمات المرور المسجّلة (${units.filter((u) => u.hasPassword || Boolean(sessionPasswords[u.lotNumber])).length})`}
                         </button>
                       )}
                       <button

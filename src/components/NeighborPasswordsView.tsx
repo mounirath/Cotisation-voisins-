@@ -18,6 +18,9 @@ import {
   exportNeighborPasswordsCsv,
   exportNeighborPasswordsExcel,
   exportNeighborPasswordsPdf,
+  exportRegisteredPasswordsCsv,
+  exportRegisteredPasswordsExcel,
+  exportRegisteredPasswordsPdf,
 } from '../utils/exports';
 import type { LangCode } from '../types/condo';
 import type { GeneratedNeighborPassword, PasswordResetRequest, PortalUnit } from '../types/portal';
@@ -72,11 +75,13 @@ export function NeighborPasswordsView({
   const [showDrafts, setShowDrafts] = useState<Record<number, boolean>>({});
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'missing'>('all');
+  const [autoDownloadPdf, setAutoDownloadPdf] = useState<boolean>(false);
 
   const isFirebase = getBackendMode() === 'firebase';
   const activeCount = units.filter((u) => u.hasPassword).length;
   const missingCount = units.length - activeCount;
   const generatedList = Object.values(generatedMap).sort((a, b) => a.lotNumber - b.lotNumber);
+  const registeredCount = units.filter((u) => u.hasPassword || Boolean(generatedMap[u.lotNumber])).length;
 
   const filteredUnits = units.filter((u) => {
     if (statusFilter === 'active' && !u.hasPassword) return false;
@@ -123,6 +128,9 @@ export function NeighborPasswordsView({
         includeSymbols,
       });
       onRecordPasswords(res.passwords);
+      if (autoDownloadPdf && res.passwords.length > 0) {
+        exportNeighborPasswordsPdf(res.passwords, condoName || 'Résidence Bâtiment 54');
+      }
       if (Array.isArray(res.skipped) && res.skipped.length > 0) {
         setSkippedLots(res.skipped);
       }
@@ -257,6 +265,23 @@ export function NeighborPasswordsView({
     );
   };
 
+  const handleDownloadRegistered = (format: 'pdf' | 'excel' | 'csv') => {
+    if (registeredCount === 0) return;
+    if (format === 'pdf') {
+      exportRegisteredPasswordsPdf(units, generatedMap, condoName || 'Résidence Bâtiment 54');
+    } else if (format === 'excel') {
+      exportRegisteredPasswordsExcel(units, generatedMap);
+    } else {
+      exportRegisteredPasswordsCsv(units, generatedMap);
+    }
+    const label = format === 'pdf' ? 'PDF' : format === 'excel' ? 'Excel' : 'CSV';
+    onToast(
+      lang === 'fr'
+        ? `${label} des mots de passe enregistrés téléchargé (${registeredCount} lot(s)).`
+        : `تم تحميل ملف ${label} للحسابات المسجّلة (${registeredCount}).`
+    );
+  };
+
   const handleCopyAll = () => {
     const text = generatedList
       .map((g) => `Lot #${g.lotNumber}${g.ownerName ? ` (${g.ownerName})` : ''} : ${g.password}`)
@@ -313,26 +338,24 @@ export function NeighborPasswordsView({
           )}
           <button
             type="button"
-            disabled={generatedList.length === 0}
-            onClick={handleDownloadPdf}
+            disabled={registeredCount === 0}
+            onClick={() => handleDownloadRegistered('pdf')}
             title={
-              generatedList.length === 0
-                ? lang === 'fr'
-                  ? 'Générez ou enregistrez au moins un mot de passe pendant cette session pour télécharger.'
-                  : 'ولّد كلمة مرور واحدة على الأقل للتحميل.'
-                : undefined
+              lang === 'fr'
+                ? 'Télécharger tous les mots de passe enregistrés (les anciens comptes chiffrés sont indiqués)'
+                : 'تحميل قائمة جميع كلمات المرور المسجّلة'
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-40 rounded-lg cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             {lang === 'fr'
-              ? `Télécharger PDF${generatedList.length > 0 ? ` (${generatedList.length})` : ''}`
-              : `تحميل PDF${generatedList.length > 0 ? ` (${generatedList.length})` : ''}`}
+              ? `Télécharger les enregistrés PDF (${registeredCount})`
+              : `تحميل المسجّلة PDF (${registeredCount})`}
           </button>
           <button
             type="button"
-            disabled={generatedList.length === 0}
-            onClick={handleDownloadExcel}
+            disabled={registeredCount === 0}
+            onClick={() => handleDownloadRegistered('excel')}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 rounded-lg cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -340,8 +363,8 @@ export function NeighborPasswordsView({
           </button>
           <button
             type="button"
-            disabled={generatedList.length === 0}
-            onClick={handleDownloadCsv}
+            disabled={registeredCount === 0}
+            onClick={() => handleDownloadRegistered('csv')}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 rounded-lg cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -479,12 +502,25 @@ export function NeighborPasswordsView({
                 />
                 <span>{lang === 'fr' ? 'Inclure symboles (!@#$%&*?)' : 'إدراج رموز (!@#$%&*?)'}</span>
               </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoDownloadPdf}
+                  onChange={(e) => setAutoDownloadPdf(e.target.checked)}
+                  className="rounded border-slate-300 text-[#0F766E] focus:ring-[#0F766E]"
+                />
+                <span>
+                  {lang === 'fr'
+                    ? 'Télécharger le PDF automatiquement après génération'
+                    : 'تحميل ملف PDF تلقائياً بعد التوليد'}
+                </span>
+              </label>
             </div>
           </div>
           <p className="text-[11px] text-slate-500 max-w-xs">
             {lang === 'fr'
-              ? 'Les mots de passe sont chiffrés sur le serveur et restent copiables pendant votre session admin (jusqu’à la déconnexion).'
-              : 'يتم تشفير كلمات المرور على الخادم وتبقى قابلة للنسخ خلال جلسة الإدارة الحالية.'}
+              ? 'Les anciens mots de passe sont chiffrés et non récupérables : le PDF indique leur statut et inclut en clair ceux créés durant cette session.'
+              : 'كلمات المرور السابقة مشفرة ولا يمكن استرجاعها: يتضمن الملف حالتها بالإضافة إلى الكلمات الجديدة.'}
           </p>
         </div>
       </div>

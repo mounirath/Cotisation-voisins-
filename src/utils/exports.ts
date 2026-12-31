@@ -16,7 +16,7 @@ import type {
   LangCode,
   Payment,
 } from '../types/condo';
-import type { GeneratedNeighborPassword } from '../types/portal';
+import type { GeneratedNeighborPassword, PortalUnit } from '../types/portal';
 
 type AnyCampaign = Omit<Campaign, 'createdAt'> & { createdAt?: unknown };
 type AnyCondoSettings = Omit<CondoSettings, 'updatedAt'> & { updatedAt?: unknown };
@@ -403,4 +403,128 @@ export function exportNeighborPasswordsPdf(
 
   doc.save('mots_de_passe_batiment54.pdf');
 }
+
+interface RegisteredPasswordRow {
+  lotNumber: number;
+  ownerName: string;
+  phone: string;
+  hasPassword: boolean;
+  password: string;
+  createdAt: string;
+}
+
+function buildRegisteredRows(
+  units: PortalUnit[],
+  sessionPasswords: Record<number, GeneratedNeighborPassword>
+): RegisteredPasswordRow[] {
+  return [...units]
+    .filter((u) => u.hasPassword || Boolean(sessionPasswords[u.lotNumber]))
+    .sort((a, b) => a.lotNumber - b.lotNumber)
+    .map((u) => {
+      const saved = sessionPasswords[u.lotNumber];
+      return {
+        lotNumber: u.lotNumber,
+        ownerName: u.ownerName || `Voisin Lot #${u.lotNumber}`,
+        phone: u.phone || '',
+        hasPassword: Boolean(u.hasPassword || saved),
+        password: saved?.password || '',
+        createdAt: saved?.createdAt ? saved.createdAt.slice(0, 10) : '',
+      };
+    });
+}
+
+export function exportRegisteredPasswordsCsv(
+  units: PortalUnit[],
+  sessionPasswords: Record<number, GeneratedNeighborPassword>
+) {
+  const rows = buildRegisteredRows(units, sessionPasswords);
+  const header = ['Lot', 'Voisin', 'Téléphone', 'Statut', 'Mot de passe', 'Date'];
+  const lines = [
+    header.join(';'),
+    ...rows.map((r) =>
+      [
+        `#${r.lotNumber}`,
+        r.ownerName,
+        r.phone,
+        r.hasPassword ? 'Enregistré' : 'À créer',
+        r.password || 'Chiffré (non récupérable)',
+        r.createdAt,
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    ),
+  ];
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  downloadBlob(blob, 'mots_de_passe_enregistres_batiment54.csv');
+}
+
+export function exportRegisteredPasswordsExcel(
+  units: PortalUnit[],
+  sessionPasswords: Record<number, GeneratedNeighborPassword>
+) {
+  const rows = buildRegisteredRows(units, sessionPasswords);
+  const data = rows.map((r) => ({
+    Lot: `#${r.lotNumber}`,
+    Voisin: r.ownerName,
+    Téléphone: r.phone || '—',
+    Statut: r.hasPassword ? 'Enregistré' : 'À créer',
+    'Mot de passe': r.password || 'Chiffré (non récupérable)',
+    Date: r.createdAt || '—',
+  }));
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'MDP Enregistrés');
+  XLSX.writeFile(wb, 'mots_de_passe_enregistres_batiment54.xlsx');
+}
+
+export function exportRegisteredPasswordsPdf(
+  units: PortalUnit[],
+  sessionPasswords: Record<number, GeneratedNeighborPassword>,
+  condoName = 'Résidence Bâtiment 54'
+) {
+  const rows = buildRegisteredRows(units, sessionPasswords);
+  const withPlain = rows.filter((r) => Boolean(r.password)).length;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  doc.setFillColor(15, 118, 110);
+  doc.rect(0, 0, pageWidth, 64, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(17);
+  doc.text(condoName, 32, 30);
+  doc.setFontSize(10.5);
+  doc.text('Mots de passe voisins enregistrés — Document confidentiel Administration', 32, 49);
+
+  doc.setTextColor(71, 85, 105);
+  doc.setFontSize(9);
+  doc.text(
+    `Exporté le ${new Date().toLocaleDateString('fr-FR')} · ${rows.length} compte(s) enregistré(s) (${withPlain} mot(s) de passe en clair de la session)`,
+    32,
+    84
+  );
+
+  autoTable(doc, {
+    startY: 96,
+    head: [['Lot', 'Voisin', 'Téléphone', 'Mot de passe', 'Date']],
+    body: rows.map((r) => [
+      `#${r.lotNumber}`,
+      r.ownerName,
+      r.phone || '—',
+      r.password || 'Chiffré (renouveler via Auto)',
+      r.createdAt || '—',
+    ]),
+    styles: { fontSize: 9.5, cellPadding: 6.5 },
+    headStyles: { fillColor: [15, 118, 110], textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    columnStyles: {
+      0: { cellWidth: 46, fontStyle: 'bold' },
+      2: { cellWidth: 92 },
+      3: { font: 'courier', fontStyle: 'bold', textColor: [15, 118, 110] },
+      4: { cellWidth: 72, textColor: [100, 116, 139] },
+    },
+  });
+
+  doc.save('mots_de_passe_enregistres_batiment54.pdf');
+}
+
 
