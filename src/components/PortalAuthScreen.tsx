@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
   MessageSquare,
@@ -49,6 +51,8 @@ export function PortalAuthScreen({
   const [adminUsername, setAdminUsername] = useState('admin54');
   const [adminPassword, setAdminPassword] = useState('');
   const [adminPasswordConfirm, setAdminPasswordConfirm] = useState('');
+  const [showAdminPwd, setShowAdminPwd] = useState(false);
+  const [showAdminConfirmPwd, setShowAdminConfirmPwd] = useState(false);
 
   // Tenant state
   const [lotNumber, setLotNumber] = useState(1);
@@ -56,6 +60,7 @@ export function PortalAuthScreen({
   const [tenantPhone, setTenantPhone] = useState('');
   const [tenantAccessKey, setTenantAccessKey] = useState('');
   const [tenantPassword, setTenantPassword] = useState('');
+  const [showTenantPwd, setShowTenantPwd] = useState(false);
 
   // Forgot-password state
   const [forgotContact, setForgotContact] = useState('');
@@ -354,30 +359,64 @@ export function PortalAuthScreen({
                   />
                 </label>
 
-                <label className="block text-xs font-medium text-slate-700">
-                  {lang === 'fr' ? 'Mot de passe' : 'كلمة المرور'}
-                  <input
-                    required
-                    type="password"
-                    value={adminPassword}
-                    onChange={(e) => setAdminPassword(e.target.value)}
-                    autoComplete={adminSetupRequired ? 'new-password' : 'current-password'}
-                    className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
-                  />
-                </label>
+                <div className="space-y-1">
+                  <label htmlFor="admin-password-input" className="block text-xs font-medium text-slate-700">
+                    {lang === 'fr' ? 'Mot de passe' : 'كلمة المرور'}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="admin-password-input"
+                      required
+                      type={showAdminPwd ? 'text' : 'password'}
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      autoComplete={adminSetupRequired ? 'new-password' : 'current-password'}
+                      className="w-full pe-10 ps-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAdminPwd((v) => !v)}
+                      aria-label={
+                        showAdminPwd
+                          ? lang === 'fr' ? 'Masquer le mot de passe' : 'إخفاء كلمة المرور'
+                          : lang === 'fr' ? 'Afficher le mot de passe' : 'إظهار كلمة المرور'
+                      }
+                      className="absolute inset-y-0 end-0 px-3 text-slate-400 hover:text-slate-700 cursor-pointer flex items-center"
+                    >
+                      {showAdminPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
 
                 {adminSetupRequired && (
-                  <label className="block text-xs font-medium text-slate-700">
-                    {lang === 'fr' ? 'Confirmer le mot de passe' : 'تأكيد كلمة المرور'}
-                    <input
-                      required
-                      type="password"
-                      value={adminPasswordConfirm}
-                      onChange={(e) => setAdminPasswordConfirm(e.target.value)}
-                      autoComplete="new-password"
-                      className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
-                    />
-                  </label>
+                  <div className="space-y-1">
+                    <label htmlFor="admin-password-confirm" className="block text-xs font-medium text-slate-700">
+                      {lang === 'fr' ? 'Confirmer le mot de passe' : 'تأكيد كلمة المرور'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="admin-password-confirm"
+                        required
+                        type={showAdminConfirmPwd ? 'text' : 'password'}
+                        value={adminPasswordConfirm}
+                        onChange={(e) => setAdminPasswordConfirm(e.target.value)}
+                        autoComplete="new-password"
+                        className="w-full pe-10 ps-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAdminConfirmPwd((v) => !v)}
+                        aria-label={
+                          showAdminConfirmPwd
+                            ? lang === 'fr' ? 'Masquer le mot de passe' : 'إخفاء كلمة المرور'
+                            : lang === 'fr' ? 'Afficher le mot de passe' : 'إظهار كلمة المرور'
+                        }
+                        className="absolute inset-y-0 end-0 px-3 text-slate-400 hover:text-slate-700 cursor-pointer flex items-center"
+                      >
+                        {showAdminConfirmPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
                 )}
 
                 <button
@@ -616,16 +655,30 @@ export function PortalAuthScreen({
                               </button>
                             )}
                           </div>
-                          <input
-                            id="tenant-password-input"
-                            required
-                            type="password"
-                            minLength={tenantMode === 'register' ? 6 : 4}
-                            value={tenantPassword}
-                            onChange={(e) => setTenantPassword(e.target.value)}
-                            autoComplete={tenantMode === 'register' ? 'new-password' : 'current-password'}
-                            className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
-                          />
+                          <div className="relative">
+                            <input
+                              id="tenant-password-input"
+                              required
+                              type={showTenantPwd ? 'text' : 'password'}
+                              minLength={tenantMode === 'register' ? 6 : 4}
+                              value={tenantPassword}
+                              onChange={(e) => setTenantPassword(e.target.value)}
+                              autoComplete={tenantMode === 'register' ? 'new-password' : 'current-password'}
+                              className="w-full pe-10 ps-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowTenantPwd((v) => !v)}
+                              aria-label={
+                                showTenantPwd
+                                  ? lang === 'fr' ? 'Masquer le mot de passe' : 'إخفاء كلمة المرور'
+                                  : lang === 'fr' ? 'Afficher le mot de passe' : 'إظهار كلمة المرور'
+                              }
+                              className="absolute inset-y-0 end-0 px-3 text-slate-400 hover:text-slate-700 cursor-pointer flex items-center"
+                            >
+                              {showTenantPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
                         </div>
 
                         <button

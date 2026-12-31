@@ -396,7 +396,8 @@ export const api = {
 export interface WsEventHandlers {
   onChatCreated?: (msg: PortalChatMessage) => void;
   onChatDeleted?: (messageId: string) => void;
-  onInboxCreated?: (msg: PortalInboxMessage) => void;
+  onInboxCreated?: (msg: PortalInboxMessage, meta?: { silent?: boolean }) => void;
+  onInboxUpdated?: (msg: PortalInboxMessage) => void;
   onPresence?: (online: OnlineUser[]) => void;
   onAnnouncement?: (ann: PortalAnnouncement) => void;
   onCondoUpdated?: () => void;

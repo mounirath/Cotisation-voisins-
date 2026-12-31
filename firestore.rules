@@ -99,8 +99,11 @@ service cloud.firestore {
         && att.keys().hasAll(['type', 'url'])
         && att.keys().hasOnly(['type', 'url', 'label'])
         && att.type is string && att.type in ['image', 'link']
-        && att.url is string && att.url.size() >= 8 && att.url.size() <= 500
-        && att.url.matches('^https://.*')
+        && att.url is string && att.url.size() >= 8
+        && (
+          (att.url.size() <= 500 && att.url.matches('^https://.*')) ||
+          (att.type == 'image' && att.url.size() <= 240000 && att.url.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        )
         && (!('label' in att) || (att.label is string && att.label.size() <= 200))
       );
     }

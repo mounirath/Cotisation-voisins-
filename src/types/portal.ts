@@ -271,10 +271,13 @@ export const PLANNED_STATUS_LABELS: Record<LangCode, Record<PlannedStatus, strin
   },
 };
 
+const SAFE_RASTER_DATA_URL = /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
 export function safeRenderUrl(raw?: string | null): string {
   if (!raw) return '';
   const s = raw.trim();
   if (s.startsWith('/api/uploads/')) return s;
+  if (s.length <= 260_000 && SAFE_RASTER_DATA_URL.test(s)) return s;
   try {
     const u = new URL(s);
     if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();

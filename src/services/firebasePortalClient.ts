@@ -31,6 +31,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db } from '../lib/firebase';
+import { compressImageToDataUrl } from '../utils/imageCompress';
 import type { CurrencyCode, ExpenseCategory, PaymentUnitStatus } from '../types/condo';
 import type {
   AnnouncementCategory,
@@ -155,12 +156,23 @@ function safeHttpsUrl(raw?: string | null): string {
   }
 }
 
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
 function sanitizeAttachment(att?: ChatAttachment | null): ChatAttachment | null {
   if (!att || !att.url) return null;
-  const safe = safeHttpsUrl(att.url);
+  const raw = att.url.trim();
+  const isImage = att.type === 'image';
+  if (isImage && raw.length <= 240_000 && SAFE_IMAGE_DATA_URL_RE.test(raw)) {
+    return {
+      type: 'image',
+      url: raw,
+      label: String(att.label || '').trim().slice(0, 200),
+    };
+  }
+  const safe = safeHttpsUrl(raw);
   if (!safe) return null;
   return {
-    type: att.type === 'image' ? 'image' : 'link',
+    type: isImage ? 'image' : 'link',
     url: safe,
     label: String(att.label || '').trim().slice(0, 200),
   };
@@ -906,10 +918,9 @@ export const firebasePortalApi = {
     };
   },
 
-  uploadImage: async (_file: File) => {
-    throw new Error(
-      'Sur cet hébergement statique (Vercel), partagez la photo via le bouton « Lien » avec une adresse https://.'
-    );
+  uploadImage: async (file: File) => {
+    const dataUrl = await compressImageToDataUrl(file);
+    return { url: dataUrl, mime: 'image/jpeg' };
   },
 
   updateSettings: async (patch: Partial<PortalSettings>) => {
@@ -1615,8 +1626,8 @@ export const firebasePortalApi = {
     if (!activePortalUser) throw new Error('Non authentifié.');
     const myId = activePortalUser.id;
     const [sentSnap, recvSnap] = await Promise.all([
-      getDocs(query(collection(db, 'portalInbox'), where('senderId', '==', myId), limit(150))),
-      getDocs(query(collection(db, 'portalInbox'), where('recipientId', '==', myId), limit(150))),
+      getDocs(query(collection(db, 'portalInbox'), where('senderId', '==', myId), limit(300))),
+      getDocs(query(collection(db, 'portalInbox'), where('recipientId', '==', myId), limit(300))),
     ]);
 
     const merged = new Map<string, PortalInboxMessage>();
@@ -1691,26 +1702,28 @@ export const firebasePortalApi = {
       query(
         collection(db, 'portalInbox'),
         where('recipientId', '==', activePortalUser.id),
-        limit(150)
+        limit(300)
       )
     );
     const batch = writeBatch(db);
-    let dirty = false;
+    let count = 0;
     for (const d of snap.docs) {
+      if (count >= 450) break;
       const x = d.data();
       if (x.senderId === partnerId && !x.read) {
         batch.update(d.ref, { read: true });
-        dirty = true;
+        count += 1;
       }
     }
-    if (dirty) await batch.commit();
+    if (count > 0) await batch.commit();
     return { ok: true };
   },
 
   subscribeRealtime: (handlers: {
     onChatCreated?: (msg: PortalChatMessage) => void;
     onChatDeleted?: (messageId: string) => void;
-    onInboxCreated?: (msg: PortalInboxMessage) => void;
+    onInboxCreated?: (msg: PortalInboxMessage, meta?: { silent?: boolean }) => void;
+    onInboxUpdated?: (msg: PortalInboxMessage) => void;
     onAnnouncement?: (ann: PortalAnnouncement) => void;
     onCondoUpdated?: () => void;
   }) => {
@@ -1747,34 +1760,40 @@ export const firebasePortalApi = {
         }
         chatReady = true;
       },
-      () => {}
+      (err) => {
+        console.warn('Realtime chat listener error:', err);
+      }
     );
 
     let inboxRecvReady = false;
     let inboxSentReady = false;
     const seenInbox = new Set<string>();
+    const toInboxMsg = (x: DocumentData): PortalInboxMessage => ({
+      messageId: String(x.messageId),
+      senderId: String(x.senderId),
+      senderName: String(x.senderName),
+      senderRole: x.senderRole === 'admin' ? 'admin' : 'tenant',
+      senderLot: Number(x.senderLot || 0),
+      recipientId: String(x.recipientId),
+      text: String(x.text || ''),
+      attachment: (x.attachment as ChatAttachment | null) || null,
+      read: Boolean(x.read),
+      createdAt: tsToIso(x.createdAt),
+    });
+
     const handleInboxSnap = (snap: QuerySnapshot<DocumentData>, isRecv: boolean) => {
       const ready = isRecv ? inboxRecvReady : inboxSentReady;
       for (const change of snap.docChanges()) {
-        if (change.type !== 'added') continue;
         const x = change.doc.data();
         const msgId = String(x.messageId);
-        if (!ready) {
+        if (change.type === 'added') {
+          const msg = toInboxMsg(x);
+          const alreadySeen = seenInbox.has(msgId);
           seenInbox.add(msgId);
-        } else if (!seenInbox.has(msgId)) {
+          handlers.onInboxCreated?.(msg, { silent: !ready || alreadySeen });
+        } else if (change.type === 'modified') {
           seenInbox.add(msgId);
-          handlers.onInboxCreated?.({
-            messageId: msgId,
-            senderId: String(x.senderId),
-            senderName: String(x.senderName),
-            senderRole: x.senderRole === 'admin' ? 'admin' : 'tenant',
-            senderLot: Number(x.senderLot || 0),
-            recipientId: String(x.recipientId),
-            text: String(x.text || ''),
-            attachment: (x.attachment as ChatAttachment | null) || null,
-            read: Boolean(x.read),
-            createdAt: tsToIso(x.createdAt),
-          });
+          handlers.onInboxUpdated?.(toInboxMsg(x));
         }
       }
       if (isRecv) inboxRecvReady = true;
@@ -1782,14 +1801,18 @@ export const firebasePortalApi = {
     };
 
     const unsubInboxRecv = onSnapshot(
-      query(collection(db, 'portalInbox'), where('recipientId', '==', myId), limit(100)),
+      query(collection(db, 'portalInbox'), where('recipientId', '==', myId), limit(300)),
       (snap) => handleInboxSnap(snap, true),
-      () => {}
+      (err) => {
+        console.warn('Realtime inbox received listener error:', err);
+      }
     );
     const unsubInboxSent = onSnapshot(
-      query(collection(db, 'portalInbox'), where('senderId', '==', myId), limit(100)),
+      query(collection(db, 'portalInbox'), where('senderId', '==', myId), limit(300)),
       (snap) => handleInboxSnap(snap, false),
-      () => {}
+      (err) => {
+        console.warn('Realtime inbox sent listener error:', err);
+      }
     );
 
     let annReady = false;
@@ -1820,7 +1843,9 @@ export const firebasePortalApi = {
           }
         }
       },
-      () => {}
+      (err) => {
+        console.warn('Realtime announcements listener error:', err);
+      }
     );
 
     return () => {

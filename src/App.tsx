@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Check,
@@ -98,6 +98,10 @@ export default function App() {
       return 'fr';
     }
   });
+  const langRef = useRef<LangCode>(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
 
   const [booting, setBooting] = useState(true);
   const [adminSetupRequired, setAdminSetupRequired] = useState(false);
@@ -312,17 +316,32 @@ export default function App() {
       onChatDeleted: (id) => {
         setChatMessages((prev) => prev.filter((m) => m.messageId !== id));
       },
-      onInboxCreated: (msg) => {
-        setInboxMessages((prev) =>
-          prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg]
-        );
-        if (msg.recipientId === user.id) {
+      onInboxCreated: (msg, meta) => {
+        setInboxMessages((prev) => {
+          const idx = prev.findIndex((m) => m.messageId === msg.messageId);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = { ...prev[idx], ...msg, read: prev[idx].read || msg.read };
+            return next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          }
+          return [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        });
+        if (!meta?.silent && msg.recipientId === user.id) {
           showToast(
-            lang === 'fr'
+            langRef.current === 'fr'
               ? `Nouveau message privé de ${msg.senderName}`
               : `رسالة خاصة جديدة من ${msg.senderName}`
           );
         }
+      },
+      onInboxUpdated: (msg) => {
+        setInboxMessages((prev) => {
+          const idx = prev.findIndex((m) => m.messageId === msg.messageId);
+          if (idx < 0) return prev;
+          const next = [...prev];
+          next[idx] = msg;
+          return next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        });
       },
       onPresence: (online) => setOnlineUsers(online),
       onAnnouncement: (ann) => {
@@ -330,7 +349,7 @@ export default function App() {
           prev.some((a) => a.announcementId === ann.announcementId) ? prev : [ann, ...prev]
         );
         showToast(
-          lang === 'fr' ? `Nouvelle annonce : ${ann.title}` : `إعلان جديد: ${ann.title}`
+          langRef.current === 'fr' ? `Nouvelle annonce : ${ann.title}` : `إعلان جديد: ${ann.title}`
         );
       },
       onCondoUpdated: () => {
@@ -339,7 +358,7 @@ export default function App() {
     });
 
     return disconnect;
-  }, [user, refreshState, showToast, lang]);
+  }, [user, refreshState, showToast]);
 
   const activeCampaign = useMemo(
     () => campaigns.find((c) => c.status === 'active') || campaigns[0] || null,
@@ -1305,7 +1324,9 @@ export default function App() {
                   }
                   onInboxSent={(msg) =>
                     setInboxMessages((prev) =>
-                      prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg]
+                      prev.some((m) => m.messageId === msg.messageId)
+                        ? prev
+                        : [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
                     )
                   }
                   onInboxMarkedRead={(partnerId) =>
@@ -1317,6 +1338,11 @@ export default function App() {
                       )
                     )
                   }
+                  onRefreshInbox={async () => {
+                    const res = await api.getInbox();
+                    setInboxMessages(res.messages);
+                    setContacts(res.contacts);
+                  }}
                 />
               )}
 

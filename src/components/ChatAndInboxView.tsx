@@ -5,6 +5,7 @@ import {
   Inbox,
   Link2,
   MessageSquare,
+  RefreshCw,
   Send,
   Trash2,
   Users,
@@ -34,6 +35,7 @@ interface ChatAndInboxViewProps {
   onChatDeleted: (id: string) => void;
   onInboxSent: (msg: PortalInboxMessage) => void;
   onInboxMarkedRead: (partnerId: string) => void;
+  onRefreshInbox?: () => Promise<void>;
 }
 
 function renderMessageText(text: string) {
@@ -100,6 +102,7 @@ function AttachmentComposer({
               <img
                 src={safeRenderUrl(attachment.url)}
                 alt=""
+                referrerPolicy="no-referrer"
                 className="w-9 h-9 rounded object-cover border border-slate-200 shrink-0"
               />
             ) : (
@@ -171,7 +174,7 @@ function AttachmentComposer({
           <span>{uploading ? '...' : lang === 'fr' ? 'Photo' : 'صورة'}</span>
           <input
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
+            accept="image/*"
             className="hidden"
             onChange={(e) => {
               void handleFile(e.target.files?.[0]);
@@ -212,7 +215,12 @@ function MessageAttachmentView({
         onClick={() => onPreviewImage(safe)}
         className="block mt-2 rounded-lg overflow-hidden border border-black/10 cursor-pointer max-w-[260px]"
       >
-        <img src={safe} alt={attachment.label || 'Photo'} className="max-h-60 w-auto object-cover" />
+        <img
+          src={safe}
+          alt={attachment.label || 'Photo'}
+          referrerPolicy="no-referrer"
+          className="max-h-60 w-auto object-cover"
+        />
       </button>
     );
   }
@@ -243,10 +251,12 @@ export function ChatAndInboxView({
   onChatDeleted,
   onInboxSent,
   onInboxMarkedRead,
+  onRefreshInbox,
 }: ChatAndInboxViewProps) {
   const [text, setText] = useState('');
   const [attachment, setAttachment] = useState<ChatAttachment | null>(null);
   const [sending, setSending] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedContactId, setSelectedContactId] = useState<string>(
     currentUser.role === 'admin' ? (contacts[0]?.id || 'lot_01') : 'admin'
   );
@@ -262,11 +272,13 @@ export function ChatAndInboxView({
 
   const activeThread = useMemo(() => {
     if (mode !== 'inbox') return [];
-    return inboxMessages.filter(
-      (m) =>
-        (m.senderId === currentUser.id && m.recipientId === selectedContactId) ||
-        (m.senderId === selectedContactId && m.recipientId === currentUser.id)
-    );
+    return inboxMessages
+      .filter(
+        (m) =>
+          (m.senderId === currentUser.id && m.recipientId === selectedContactId) ||
+          (m.senderId === selectedContactId && m.recipientId === currentUser.id)
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }, [mode, inboxMessages, currentUser.id, selectedContactId]);
 
   const unreadByContact = useMemo(() => {
@@ -279,9 +291,46 @@ export function ChatAndInboxView({
     return map;
   }, [inboxMessages, currentUser.id]);
 
+  const lastMsgByContact = useMemo(() => {
+    const map = new Map<string, PortalInboxMessage>();
+    for (const m of inboxMessages) {
+      const partnerId = m.senderId === currentUser.id ? m.recipientId : m.senderId;
+      const existing = map.get(partnerId);
+      if (!existing || m.createdAt > existing.createdAt) {
+        map.set(partnerId, m);
+      }
+    }
+    return map;
+  }, [inboxMessages, currentUser.id]);
+
+  const sortedContacts = useMemo(() => {
+    return [...contacts].sort((a, b) => {
+      const ua = unreadByContact.get(a.id) || 0;
+      const ub = unreadByContact.get(b.id) || 0;
+      if ((ua > 0) !== (ub > 0)) return ub > 0 ? 1 : -1;
+      const la = lastMsgByContact.get(a.id)?.createdAt || '';
+      const lb = lastMsgByContact.get(b.id)?.createdAt || '';
+      if (la !== lb) return lb.localeCompare(la);
+      return a.lotNumber - b.lotNumber;
+    });
+  }, [contacts, unreadByContact, lastMsgByContact]);
+
+  const handleRefresh = async () => {
+    if (!onRefreshInbox || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefreshInbox();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     if (mode === 'inbox' && selectedContactId && (unreadByContact.get(selectedContactId) || 0) > 0) {
-      void api.markInboxRead(selectedContactId).then(() => onInboxMarkedRead(selectedContactId));
+      void api.markInboxRead(selectedContactId).then(
+        () => onInboxMarkedRead(selectedContactId),
+        () => {}
+      );
     }
   }, [mode, selectedContactId, unreadByContact, onInboxMarkedRead]);
 
@@ -438,7 +487,12 @@ export function ChatAndInboxView({
             className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
             onClick={() => setPreviewImage(null)}
           >
-            <img src={previewImage} alt="" className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain" />
+            <img
+              src={previewImage}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain"
+            />
           </div>
         )}
       </div>
@@ -450,23 +504,46 @@ export function ChatAndInboxView({
 
   return (
     <div className="space-y-4">
-      <div>
-        <p className="text-xs text-slate-500 mb-1">
-          {lang === 'fr'
-            ? 'Messagerie privée par voisin avec partage de photos et liens'
-            : 'رسائل خاصة لكل جار مع إمكانية إرسال الصور والروابط'}
-        </p>
-        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-          {lang === 'fr' ? 'Boîte de réception' : 'صندوق الرسائل'}
-        </h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs text-slate-500 mb-1">
+            {lang === 'fr'
+              ? 'Messagerie privée par voisin avec partage de photos et liens'
+              : 'رسائل خاصة لكل جار مع إمكانية إرسال الصور والروابط'}
+          </p>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+            {lang === 'fr' ? 'Boîte de réception' : 'صندوق الرسائل'}
+          </h1>
+        </div>
+        {onRefreshInbox && (
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{lang === 'fr' ? 'Actualiser' : 'تحديث'}</span>
+          </button>
+        )}
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl grid md:grid-cols-12 overflow-hidden h-[calc(100vh-230px)] min-h-[480px]">
         {/* Contacts sidebar */}
-        <aside className="md:col-span-4 border-b md:border-b-0 md:border-e border-slate-200 overflow-y-auto clean-scroll max-h-48 md:max-h-none">
-          {contacts.map((c) => {
+        <aside className="md:col-span-4 border-b md:border-b-0 md:border-e border-slate-200 overflow-y-auto clean-scroll max-h-56 md:max-h-none">
+          {sortedContacts.map((c) => {
             const unread = unreadByContact.get(c.id) || 0;
+            const last = lastMsgByContact.get(c.id);
             const active = c.id === selectedContactId;
+            const preview = last
+              ? last.text.trim()
+                ? last.text.trim()
+                : last.attachment?.type === 'image'
+                ? lang === 'fr' ? 'Photo' : 'صورة'
+                : last.attachment?.type === 'link'
+                ? lang === 'fr' ? 'Lien' : 'رابط'
+                : ''
+              : '';
             return (
               <button
                 key={c.id}
@@ -476,7 +553,18 @@ export function ChatAndInboxView({
                   active ? 'bg-teal-50 text-[#0F766E]' : 'hover:bg-slate-50 text-slate-800'
                 }`}
               >
-                <span className="text-sm font-medium truncate">{c.label}</span>
+                <div className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium truncate">{c.label}</span>
+                  {preview && (
+                    <span
+                      className={`block text-[11px] truncate mt-0.5 ${
+                        unread > 0 ? 'font-semibold text-slate-800' : 'text-slate-500'
+                      }`}
+                    >
+                      {preview}
+                    </span>
+                  )}
+                </div>
                 {unread > 0 && (
                   <span className="text-xs font-semibold tabular-nums text-white bg-amber-600 rounded-full px-2 py-0.5 shrink-0">
                     {unread}
@@ -566,7 +654,12 @@ export function ChatAndInboxView({
           className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
           onClick={() => setPreviewImage(null)}
         >
-          <img src={previewImage} alt="" className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain" />
+          <img
+            src={previewImage}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain"
+          />
         </div>
       )}
     </div>
