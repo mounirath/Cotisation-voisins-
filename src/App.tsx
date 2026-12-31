@@ -65,6 +65,8 @@ import { AdminCredentialsCard } from './components/AdminCredentialsCard';
 import { HeroPhotoCard } from './components/HeroPhotoCard';
 import { AccessKeysModal } from './components/AccessKeysModal';
 import { NeighborPasswordsView } from './components/NeighborPasswordsView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PaymentStatusIndicator, UnitStatusIndicator, unitTileClasses } from './components/StatusLabel';
 import {
   BulkReminderModal,
@@ -495,14 +497,17 @@ export default function App() {
 
   if (!user) {
     return (
-      <PortalAuthScreen
-        lang={lang}
-        condoName={condoName}
-        heroImageUrl={heroImageUrl}
-        adminSetupRequired={adminSetupRequired}
-        onToggleLang={() => setLang((prev) => (prev === 'fr' ? 'ar' : 'fr'))}
-        onAuthenticated={handleAuthenticated}
-      />
+      <>
+        <PortalAuthScreen
+          lang={lang}
+          condoName={condoName}
+          heroImageUrl={heroImageUrl}
+          adminSetupRequired={adminSetupRequired}
+          onToggleLang={() => setLang((prev) => (prev === 'fr' ? 'ar' : 'fr'))}
+          onAuthenticated={handleAuthenticated}
+        />
+        <OfflineIndicator lang={lang} />
+      </>
     );
   }
 
@@ -588,6 +593,7 @@ export default function App() {
                 : lang === 'fr' ? `Locataire · Lot #${user.lotNumber}` : `ساكن · شقة #${user.lotNumber}`}
             </p>
           </div>
+          <PWAInstallButton lang={lang} fullWidth />
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -626,6 +632,7 @@ export default function App() {
             <span className="text-sm font-bold text-slate-900 truncate">{condoName}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton lang={lang} compact />
             <button
               type="button"
               onClick={() => setLang((p) => (p === 'fr' ? 'ar' : 'fr'))}
@@ -704,6 +711,7 @@ export default function App() {
             {toast}
           </div>
         )}
+        <OfflineIndicator lang={lang} />
 
         <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
           {loadingData && units.length === 0 && !myUnit ? (

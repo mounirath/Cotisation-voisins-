@@ -14,6 +14,7 @@ import {
 import { ApiError, api } from '../services/apiClient';
 import type { LangCode } from '../types/condo';
 import type { PortalUser } from '../types/portal';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const HERO_IMAGE = '/assets/aistudio/image_d1caa98a-00ae-4c79-864a-8a75f984e09c_ad459900.jpg';
 
@@ -183,14 +184,17 @@ export function PortalAuthScreen({
           <span>{lang === 'fr' ? 'Discussion en direct' : 'محادثة مباشرة'}</span>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Globe className="w-3.5 h-3.5" />
-          {lang === 'fr' ? 'العربية' : 'Français'}
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton lang={lang} compact />
+          <button
+            type="button"
+            onClick={onToggleLang}
+            className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            {lang === 'fr' ? 'العربية' : 'Français'}
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-8 lg:py-14 grid lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
