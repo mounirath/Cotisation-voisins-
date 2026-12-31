@@ -13,7 +13,7 @@ import { ApiError, api } from '../services/apiClient';
 import type { LangCode } from '../types/condo';
 import type { PortalUser } from '../types/portal';
 
-const HERO_IMAGE = '/src/assets/images/residence_courtyard_hero_1798625466962.jpg';
+const HERO_IMAGE = '/assets/aistudio/image_d1caa98a-00ae-4c79-864a-8a75f984e09c_ad459900.jpg';
 
 interface PortalAuthScreenProps {
   lang: LangCode;
@@ -167,7 +167,7 @@ export function PortalAuthScreen({
                   setImgFailed(true);
                 }
               }}
-              className="absolute inset-0 w-full h-full object-cover"
+              className="absolute inset-0 w-full h-full object-cover object-[center_20%]"
             />
           ) : (
             <div className="absolute inset-0 bg-gradient-to-br from-slate-800 via-teal-900 to-slate-900" />

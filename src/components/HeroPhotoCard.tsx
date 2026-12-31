@@ -4,7 +4,7 @@ import { api, getBackendMode } from '../services/apiClient';
 import type { LangCode } from '../types/condo';
 import { safeRenderUrl } from '../types/portal';
 
-const DEFAULT_HERO_IMAGE = '/src/assets/images/residence_courtyard_hero_1798625466962.jpg';
+const DEFAULT_HERO_IMAGE = '/assets/aistudio/image_d1caa98a-00ae-4c79-864a-8a75f984e09c_ad459900.jpg';
 
 interface HeroPhotoCardProps {
   currentUrl: string;
@@ -129,7 +129,7 @@ export function HeroPhotoCard({ currentUrl, lang, onSaved }: HeroPhotoCardProps)
                   setPreviewFailed(true);
                 }
               }}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover object-[center_20%]"
             />
           ) : (
             <div className="w-full h-full bg-gradient-to-br from-slate-800 via-teal-900 to-slate-900 flex items-center justify-center text-white/80 text-xs">
