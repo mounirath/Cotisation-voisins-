@@ -336,24 +336,32 @@ export const firebasePortalApi = {
     try {
       const snap = await getDoc(doc(db, 'portalMeta', 'bootstrap'));
       if (snap.exists()) {
-        const d = snap.data() as { initialized?: boolean; condoName?: string; adminUsername?: string };
+        const d = snap.data() as {
+          initialized?: boolean;
+          condoName?: string;
+          adminUsername?: string;
+          heroImageUrl?: string;
+        };
         cachedAdminUsername = d.adminUsername || 'admin54';
         return {
           adminSetupRequired: !d.initialized,
           envOverrideActive: false,
           condoName: d.condoName || 'Résidence Bâtiment 54',
+          heroImageUrl: safeHttpsUrl(d.heroImageUrl) || '',
         };
       }
       return {
         adminSetupRequired: true,
         envOverrideActive: false,
         condoName: 'Résidence Bâtiment 54',
+        heroImageUrl: '',
       };
     } catch {
       return {
         adminSetupRequired: true,
         envOverrideActive: false,
         condoName: 'Résidence Bâtiment 54',
+        heroImageUrl: '',
       };
     }
   },
@@ -588,6 +596,7 @@ export const firebasePortalApi = {
       bankName: String(rawSettings?.bankName || ''),
       iban: String(rawSettings?.iban || ''),
       defaultAmount: Number(rawSettings?.defaultAmount || 5000),
+      heroImageUrl: safeHttpsUrl(String(rawSettings?.heroImageUrl || '')),
       updatedAt: tsToIso(rawSettings?.updatedAt),
     };
 
@@ -862,6 +871,10 @@ export const firebasePortalApi = {
     const ref = doc(db, 'portalSettings', 'condo');
     const snap = await getDoc(ref);
     const curr = (snap.data() || {}) as Record<string, unknown>;
+    const heroImageUrl =
+      patch.heroImageUrl !== undefined
+        ? safeHttpsUrl(patch.heroImageUrl)
+        : safeHttpsUrl(String(curr.heroImageUrl || ''));
     const next = {
       name: String(patch.name ?? curr.name ?? 'Résidence Bâtiment 54').slice(0, 120),
       address: String(patch.address ?? curr.address ?? '').slice(0, 240),
@@ -871,12 +884,19 @@ export const firebasePortalApi = {
       bankName: String(patch.bankName ?? curr.bankName ?? '').slice(0, 120),
       iban: String(patch.iban ?? curr.iban ?? '').slice(0, 80),
       defaultAmount: Math.max(0, Number(patch.defaultAmount ?? curr.defaultAmount ?? 5000)),
+      heroImageUrl,
       updatedAt: serverTimestamp(),
     };
     await setDoc(ref, next);
     await setDoc(
       doc(db, 'portalMeta', 'bootstrap'),
-      { initialized: true, condoName: next.name, adminUsername: cachedAdminUsername, updatedAt: serverTimestamp() },
+      {
+        initialized: true,
+        condoName: next.name,
+        adminUsername: cachedAdminUsername,
+        heroImageUrl,
+        updatedAt: serverTimestamp(),
+      },
       { merge: true }
     );
     await addAudit('update_settings', 'settings', 'condo', `Paramètres mis à jour (${next.name})`);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,6 +18,7 @@ const HERO_IMAGE = '/src/assets/images/residence_courtyard_hero_1798625466962.jp
 interface PortalAuthScreenProps {
   lang: LangCode;
   condoName: string;
+  heroImageUrl?: string;
   adminSetupRequired: boolean;
   onToggleLang: () => void;
   onAuthenticated: (token: string, user: PortalUser) => void;
@@ -29,13 +30,20 @@ const FIREBASE_AUTH_PROVIDERS_URL =
 export function PortalAuthScreen({
   lang,
   condoName,
+  heroImageUrl,
   adminSetupRequired,
   onToggleLang,
   onAuthenticated,
 }: PortalAuthScreenProps) {
   const [roleTab, setRoleTab] = useState<'tenant' | 'admin'>('tenant');
   const [tenantMode, setTenantMode] = useState<'login' | 'register'>('login');
+  const [activeHeroSrc, setActiveHeroSrc] = useState<string>(heroImageUrl?.trim() || HERO_IMAGE);
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setActiveHeroSrc(heroImageUrl?.trim() || HERO_IMAGE);
+    setImgFailed(false);
+  }, [heroImageUrl]);
 
   // Admin state (non-secret username suggestion only; password is never hardcoded)
   const [adminUsername, setAdminUsername] = useState('admin54');
@@ -149,10 +157,16 @@ export function PortalAuthScreen({
         <section className="lg:col-span-7 relative rounded-2xl overflow-hidden bg-slate-900 min-h-[340px] lg:min-h-[540px] border border-slate-200">
           {!imgFailed ? (
             <img
-              src={HERO_IMAGE}
-              alt="Résidence Bâtiment 54"
+              src={activeHeroSrc}
+              alt={condoName || 'Résidence Bâtiment 54'}
               referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
+              onError={() => {
+                if (activeHeroSrc !== HERO_IMAGE) {
+                  setActiveHeroSrc(HERO_IMAGE);
+                } else {
+                  setImgFailed(true);
+                }
+              }}
               className="absolute inset-0 w-full h-full object-cover"
             />
           ) : (

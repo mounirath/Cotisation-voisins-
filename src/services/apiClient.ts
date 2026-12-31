@@ -91,6 +91,7 @@ export const api = {
         adminSetupRequired: boolean;
         envOverrideActive: boolean;
         condoName: string;
+        heroImageUrl?: string;
       }>('/api/auth/status');
       backendMode = 'node';
       return res;

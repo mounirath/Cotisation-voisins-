@@ -342,16 +342,17 @@ service cloud.firestore {
 
     function isValidPortalMeta(d) {
       return d.keys().hasAll(['initialized', 'condoName', 'adminUsername', 'updatedAt'])
-        && d.keys().hasOnly(['initialized', 'condoName', 'adminUsername', 'updatedAt'])
+        && d.keys().hasOnly(['initialized', 'condoName', 'adminUsername', 'heroImageUrl', 'updatedAt'])
         && d.initialized is bool
         && d.condoName is string && d.condoName.size() >= 1 && d.condoName.size() <= 120
         && d.adminUsername is string && d.adminUsername.size() >= 3 && d.adminUsername.size() <= 60
+        && (!('heroImageUrl' in d) || isValidOptionalUrl(d.heroImageUrl))
         && d.updatedAt is timestamp;
     }
 
     function isValidPortalSettings(d) {
       return d.keys().hasAll(['name', 'address', 'currency', 'totalUnits', 'syndicName', 'bankName', 'iban', 'defaultAmount', 'updatedAt'])
-        && d.keys().hasOnly(['name', 'address', 'currency', 'totalUnits', 'syndicName', 'bankName', 'iban', 'defaultAmount', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'address', 'currency', 'totalUnits', 'syndicName', 'bankName', 'iban', 'defaultAmount', 'heroImageUrl', 'updatedAt'])
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
         && d.address is string && d.address.size() <= 240
         && d.currency is string && d.currency in ['DA', 'EUR', 'MAD', 'TND', 'USD']
@@ -360,6 +361,7 @@ service cloud.firestore {
         && d.bankName is string && d.bankName.size() <= 120
         && d.iban is string && d.iban.size() <= 80
         && d.defaultAmount is number && d.defaultAmount >= 0 && d.defaultAmount <= 10000000
+        && (!('heroImageUrl' in d) || isValidOptionalUrl(d.heroImageUrl))
         && d.updatedAt is timestamp;
     }
 

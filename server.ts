@@ -260,6 +260,7 @@ app.get('/api/auth/status', (_req, res) => {
     adminSetupRequired: !envConfigured && !claimed,
     envOverrideActive: envConfigured,
     condoName: db.settings.name,
+    heroImageUrl: safeExternalUrl(db.settings.heroImageUrl || ''),
   });
 });
 
@@ -619,6 +620,10 @@ app.patch('/api/condo/settings', requireAdmin, (req: AuthedRequest, res) => {
     bankName: String(body.bankName ?? db.settings.bankName).trim().slice(0, 120),
     iban: String(body.iban ?? db.settings.iban).trim().slice(0, 80),
     defaultAmount: Math.max(0, Number(body.defaultAmount ?? db.settings.defaultAmount) || 0),
+    heroImageUrl:
+      body.heroImageUrl !== undefined
+        ? safeExternalUrl(body.heroImageUrl)
+        : safeExternalUrl(db.settings.heroImageUrl || ''),
     updatedAt: new Date().toISOString(),
   };
   addAudit(db, 'admin', 'update_settings', 'settings', 'condo', `Paramètres mis à jour (${db.settings.name}).`);

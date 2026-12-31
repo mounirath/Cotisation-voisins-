@@ -59,6 +59,7 @@ import { WorksAndExpensesView } from './components/WorksAndExpensesView';
 import { AnnouncementsView } from './components/AnnouncementsView';
 import { ChatAndInboxView } from './components/ChatAndInboxView';
 import { AdminCredentialsCard } from './components/AdminCredentialsCard';
+import { HeroPhotoCard } from './components/HeroPhotoCard';
 import { AccessKeysModal } from './components/AccessKeysModal';
 import { NeighborPasswordsModal } from './components/NeighborPasswordsModal';
 import { PaymentStatusIndicator, UnitStatusIndicator, unitTileClasses } from './components/StatusLabel';
@@ -92,6 +93,7 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [adminSetupRequired, setAdminSetupRequired] = useState(false);
   const [condoName, setCondoName] = useState('Résidence Bâtiment 54');
+  const [heroImageUrl, setHeroImageUrl] = useState('');
   const [user, setUser] = useState<PortalUser | null>(null);
   const [adminUsername, setAdminUsername] = useState('admin54');
   const [envOverrideActive, setEnvOverrideActive] = useState(false);
@@ -184,6 +186,7 @@ export default function App() {
       .then((res) => {
         setAdminSetupRequired(res.adminSetupRequired);
         setCondoName(res.condoName || 'Résidence Bâtiment 54');
+        setHeroImageUrl(res.heroImageUrl || '');
       })
       .catch(() => {})
       .finally(() => setBooting(false));
@@ -200,6 +203,7 @@ export default function App() {
       ]);
       setSettings(state.settings);
       setCondoName(state.settings.name);
+      setHeroImageUrl(state.settings.heroImageUrl || '');
       setSName(state.settings.name);
       setSAddress(state.settings.address);
       setSCurrency(state.settings.currency);
@@ -398,6 +402,7 @@ export default function App() {
       <PortalAuthScreen
         lang={lang}
         condoName={condoName}
+        heroImageUrl={heroImageUrl}
         adminSetupRequired={adminSetupRequired}
         onToggleLang={() => setLang((prev) => (prev === 'fr' ? 'ar' : 'fr'))}
         onAuthenticated={handleAuthenticated}
@@ -1143,6 +1148,24 @@ export default function App() {
                     onUpdated={(nextU) => {
                       setAdminUsername(nextU);
                       showToast(lang === 'fr' ? 'Identifiants mis à jour.' : 'تم التحديث.');
+                    }}
+                  />
+
+                  <HeroPhotoCard
+                    currentUrl={heroImageUrl}
+                    lang={lang}
+                    onSaved={(nextUrl) => {
+                      setHeroImageUrl(nextUrl);
+                      setSettings((prev) => (prev ? { ...prev, heroImageUrl: nextUrl } : prev));
+                      showToast(
+                        nextUrl
+                          ? lang === 'fr'
+                            ? 'Photo de la page mise à jour.'
+                            : 'تم تحديث صورة الصفحة.'
+                          : lang === 'fr'
+                          ? 'Photo par défaut restaurée.'
+                          : 'تم استعادة الصورة الافتراضية.'
+                      );
                     }}
                   />
 

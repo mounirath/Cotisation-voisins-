@@ -170,6 +170,7 @@ export interface ServerSettings {
   bankName: string;
   iban: string;
   defaultAmount: number;
+  heroImageUrl?: string;
   updatedAt: string;
 }
 
@@ -522,6 +523,7 @@ function createInitialDatabase(): ServerDatabase {
       bankName: 'BNA Agence Centrale',
       iban: '001 00412 0300048192 45',
       defaultAmount,
+      heroImageUrl: '',
       updatedAt: now,
     },
     units,

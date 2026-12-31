@@ -26,6 +26,7 @@ export interface PortalSettings {
   bankName: string;
   iban: string;
   defaultAmount: number;
+  heroImageUrl?: string;
   updatedAt: string;
 }
 
