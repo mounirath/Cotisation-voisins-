@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Building2,
   Check,
   Copy,
   Download,
@@ -67,6 +66,7 @@ import { AccessKeysModal } from './components/AccessKeysModal';
 import { NeighborPasswordsView } from './components/NeighborPasswordsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { TranslatedText } from './components/TranslatedText';
 import { PaymentStatusIndicator, UnitStatusIndicator, unitTileClasses } from './components/StatusLabel';
 import {
   BulkReminderModal,
@@ -549,8 +549,12 @@ export default function App() {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex w-64 shrink-0 bg-white border-e border-slate-200 flex-col justify-between sticky top-0 h-screen">
         <div className="overflow-y-auto clean-scroll">
-          <div className="h-16 px-5 border-b border-slate-200 flex items-center gap-2.5">
-            <Building2 className="w-5 h-5 text-[#0F766E] shrink-0" />
+          <div className="h-16 px-4 border-b border-slate-200 flex items-center gap-2.5">
+            <img
+              src="/assets/aistudio/1798732418279_74a01c28.png"
+              alt={condoName}
+              className="w-9 h-9 object-contain shrink-0"
+            />
             <span className="text-base font-bold tracking-tight text-slate-900 truncate">
               {condoName}
             </span>
@@ -628,7 +632,11 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <Building2 className="w-5 h-5 text-[#0F766E] shrink-0" />
+            <img
+              src="/assets/aistudio/1798732418279_74a01c28.png"
+              alt={condoName}
+              className="w-8 h-8 object-contain shrink-0"
+            />
             <span className="text-sm font-bold text-slate-900 truncate">{condoName}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -661,8 +669,15 @@ export default function App() {
           >
             <div className="w-72 h-full bg-white border-e border-slate-200 flex flex-col justify-between p-4">
               <div>
-                <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
-                  <span className="font-bold text-slate-900 truncate">{condoName}</span>
+                <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <img
+                      src="/assets/aistudio/1798732418279_74a01c28.png"
+                      alt={condoName}
+                      className="w-8 h-8 object-contain shrink-0"
+                    />
+                    <span className="font-bold text-slate-900 truncate">{condoName}</span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
@@ -724,7 +739,14 @@ export default function App() {
                   <div className="flex flex-wrap items-end justify-between gap-4">
                     <div>
                       <p className="text-xs text-slate-500 mb-1">
-                        {activeCampaign ? `${activeCampaign.title} · ${formatDate(activeCampaign.dueDate, lang)}` : condoName}
+                        {activeCampaign ? (
+                          <>
+                            <TranslatedText text={activeCampaign.title} lang={lang} /> ·{' '}
+                            {formatDate(activeCampaign.dueDate, lang)}
+                          </>
+                        ) : (
+                          condoName
+                        )}
                       </p>
                       <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{t.navDashboard}</h1>
                     </div>
@@ -875,11 +897,13 @@ export default function App() {
                                   : m.senderName}
                               </span>
                               <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 break-words">
-                                {m.text.trim()
-                                  ? m.text
-                                  : m.attachment?.type === 'image'
-                                  ? lang === 'fr' ? 'Photo partagée' : 'صورة'
-                                  : m.attachment?.label || m.attachment?.url || ''}
+                                {m.text.trim() ? (
+                                  <TranslatedText text={m.text} lang={lang} />
+                                ) : m.attachment?.type === 'image' ? (
+                                  lang === 'fr' ? 'Photo partagée' : 'صورة'
+                                ) : (
+                                  m.attachment?.label || m.attachment?.url || ''
+                                )}
                               </p>
                             </div>
                             <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
@@ -917,7 +941,12 @@ export default function App() {
                         </h2>
                         <p className="text-xs text-slate-500 mt-0.5">
                           {myUnit?.building} · {myUnit?.floor}
-                          {activeCampaign ? ` · ${activeCampaign.title}` : ''}
+                          {activeCampaign ? (
+                            <>
+                              {' · '}
+                              <TranslatedText text={activeCampaign.title} lang={lang} />
+                            </>
+                          ) : null}
                         </p>
                       </div>
                       <div className="flex items-center gap-3">
@@ -986,8 +1015,12 @@ export default function App() {
                     </div>
                     {announcements.slice(0, 2).map((a) => (
                       <div key={a.announcementId} className="pt-3 border-t border-slate-100">
-                        <p className="text-sm font-semibold text-slate-900">{a.title}</p>
-                        <p className="text-xs text-slate-600 mt-1 line-clamp-2">{a.content}</p>
+                        <p className="text-sm font-semibold text-slate-900">
+                          <TranslatedText text={a.title} lang={lang} />
+                        </p>
+                        <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                          <TranslatedText text={a.content} lang={lang} />
+                        </p>
                       </div>
                     ))}
                   </section>
@@ -1029,11 +1062,13 @@ export default function App() {
                                   : m.senderName}
                               </span>
                               <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 break-words">
-                                {m.text.trim()
-                                  ? m.text
-                                  : m.attachment?.type === 'image'
-                                  ? lang === 'fr' ? 'Photo partagée' : 'صورة'
-                                  : m.attachment?.label || m.attachment?.url || ''}
+                                {m.text.trim() ? (
+                                  <TranslatedText text={m.text} lang={lang} />
+                                ) : m.attachment?.type === 'image' ? (
+                                  lang === 'fr' ? 'Photo partagée' : 'صورة'
+                                ) : (
+                                  m.attachment?.label || m.attachment?.url || ''
+                                )}
                               </p>
                             </div>
                             <span className="text-[11px] text-slate-400 tabular-nums shrink-0">

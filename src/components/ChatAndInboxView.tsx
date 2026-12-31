@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Image as ImageIcon,
   Inbox,
+  Languages,
   Link2,
   MessageSquare,
   RefreshCw,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../services/apiClient';
+import { TranslatedText } from './TranslatedText';
 import type { LangCode } from '../types/condo';
 import {
   safeRenderUrl,
@@ -346,6 +348,7 @@ export function ChatAndInboxView({
   const [sending, setSending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showOnlineList, setShowOnlineList] = useState(false);
+  const [autoTranslateEnabled, setAutoTranslateEnabled] = useState(true);
   const [selectedContactId, setSelectedContactId] = useState<string>(
     currentUser.role === 'admin' ? (contacts[0]?.id || 'lot_01') : 'admin'
   );
@@ -522,6 +525,20 @@ export function ChatAndInboxView({
                   : `${onlineNeighborsCount} جار متصل (${onlineUsers.length} إجمالاً)`}
               </span>
             </button>
+            {lang === 'ar' && (
+              <button
+                type="button"
+                onClick={() => setAutoTranslateEnabled((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer ${
+                  autoTranslateEnabled
+                    ? 'bg-teal-50 text-[#0F766E] border-teal-200'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <Languages className="w-3.5 h-3.5" />
+                <span>{autoTranslateEnabled ? 'الترجمة: مفعّلة' : 'الترجمة: متوقفة'}</span>
+              </button>
+            )}
             {onRefreshChat && (
               <button
                 type="button"
@@ -605,7 +622,13 @@ export function ChatAndInboxView({
                         : 'bg-slate-100 text-slate-900'
                     }`}
                   >
-                    {renderMessageText(m.text)}
+                    <TranslatedText
+                      text={m.text}
+                      lang={lang}
+                      enabled={autoTranslateEnabled}
+                      showOriginalToggle={autoTranslateEnabled}
+                      renderContent={renderMessageText}
+                    />
                     <MessageAttachmentView
                       attachment={m.attachment}
                       isMine={isMine}
@@ -693,17 +716,33 @@ export function ChatAndInboxView({
             {lang === 'fr' ? 'Boîte de réception' : 'صندوق الرسائل'}
           </h1>
         </div>
-        {onRefreshInbox && (
-          <button
-            type="button"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{lang === 'fr' ? 'Actualiser' : 'تحديث'}</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {lang === 'ar' && (
+            <button
+              type="button"
+              onClick={() => setAutoTranslateEnabled((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer ${
+                autoTranslateEnabled
+                  ? 'bg-teal-50 text-[#0F766E] border-teal-200'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>{autoTranslateEnabled ? 'الترجمة: مفعّلة' : 'الترجمة: متوقفة'}</span>
+            </button>
+          )}
+          {onRefreshInbox && (
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{lang === 'fr' ? 'Actualiser' : 'تحديث'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl grid md:grid-cols-12 overflow-hidden h-[calc(100vh-230px)] min-h-[480px]">
@@ -739,7 +778,7 @@ export function ChatAndInboxView({
                         unread > 0 ? 'font-semibold text-slate-800' : 'text-slate-500'
                       }`}
                     >
-                      {preview}
+                      <TranslatedText text={preview} lang={lang} enabled={autoTranslateEnabled} />
                     </span>
                   )}
                 </div>
@@ -780,7 +819,13 @@ export function ChatAndInboxView({
                       isMine ? 'bg-[#0F766E] text-white' : 'bg-slate-100 text-slate-900'
                     }`}
                   >
-                    {renderMessageText(m.text)}
+                    <TranslatedText
+                      text={m.text}
+                      lang={lang}
+                      enabled={autoTranslateEnabled}
+                      showOriginalToggle={autoTranslateEnabled}
+                      renderContent={renderMessageText}
+                    />
                     <MessageAttachmentView
                       attachment={m.attachment}
                       isMine={isMine}

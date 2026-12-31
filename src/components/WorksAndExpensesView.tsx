@@ -26,6 +26,7 @@ import {
   type PortalExpense,
 } from '../types/portal';
 import * as XLSX from 'xlsx';
+import { TranslatedText } from './TranslatedText';
 
 interface WorksAndExpensesViewProps {
   expenses: PortalExpense[];
@@ -298,9 +299,13 @@ export function WorksAndExpensesView({
                   </span>
                 </div>
 
-                <h3 className="text-base font-semibold text-slate-900">{exp.title}</h3>
+                <h3 className="text-base font-semibold text-slate-900">
+                  <TranslatedText text={exp.title} lang={lang} />
+                </h3>
                 {exp.description && (
-                  <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">{exp.description}</p>
+                  <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                    <TranslatedText text={exp.description} lang={lang} showOriginalToggle />
+                  </p>
                 )}
 
                 <div className="mt-3 text-xs text-slate-500 flex flex-wrap items-center gap-2">

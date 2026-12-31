@@ -171,10 +171,17 @@ export function PortalAuthScreen({
 
   return (
     <div className="min-h-screen bg-[#F4F6F8] text-slate-900 flex flex-col">
-      <header className="h-16 bg-white border-b border-slate-200 px-6 lg:px-10 flex items-center justify-between gap-6">
-        <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-          {condoName || 'Résidence Bâtiment 54'}
-        </span>
+      <header className="h-16 bg-white border-b border-slate-200 px-6 lg:px-10 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+          <img
+            src="/assets/aistudio/1798732418279_74a01c28.png"
+            alt={condoName || 'Résidence Bâtiment 54'}
+            className="w-10 h-10 object-contain shrink-0"
+          />
+          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+            {condoName || 'Résidence Bâtiment 54'}
+          </span>
+        </div>
 
         <div className="hidden md:flex items-center gap-5 text-sm text-slate-600">
           <span>40 Lots</span>

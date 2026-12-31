@@ -16,6 +16,7 @@ import {
   type AnnouncementCategory,
   type PortalAnnouncement,
 } from '../types/portal';
+import { TranslatedText } from './TranslatedText';
 
 interface AnnouncementsViewProps {
   announcements: PortalAnnouncement[];
@@ -246,9 +247,11 @@ export function AnnouncementsView({
                 )}
               </div>
 
-              <h2 className="text-lg font-semibold text-slate-900 mb-2">{ann.title}</h2>
+              <h2 className="text-lg font-semibold text-slate-900 mb-2">
+                <TranslatedText text={ann.title} lang={lang} />
+              </h2>
               <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
-                {ann.content}
+                <TranslatedText text={ann.content} lang={lang} showOriginalToggle />
               </p>
 
               {safeImg && (
