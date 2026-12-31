@@ -56,9 +56,70 @@ import type {
 } from '../types/portal';
 
 const ADMIN_EMAIL = 'admin54@copro54.app';
+const PRESENCE_ONLINE_WINDOW_MS = 120_000;
+const PRESENCE_HEARTBEAT_MS = 45_000;
 
 let activePortalUser: PortalUser | null = null;
 let cachedAdminUsername = 'admin54';
+
+function parsePresenceOnline(docs: Array<{ data: () => DocumentData }>, self: PortalUser | null): OnlineUser[] {
+  const now = Date.now();
+  const byId = new Map<string, OnlineUser>();
+  for (const d of docs) {
+    const x = d.data();
+    const id = String(x.actorId || '');
+    if (!id) continue;
+    const lastSeenMs =
+      x.lastSeen instanceof Timestamp
+        ? x.lastSeen.toMillis()
+        : typeof x.lastSeen === 'string'
+        ? Date.parse(x.lastSeen)
+        : 0;
+    if (!Number.isFinite(lastSeenMs) || now - lastSeenMs > PRESENCE_ONLINE_WINDOW_MS) continue;
+    byId.set(id, {
+      id,
+      name: String(x.name || id).slice(0, 120),
+      role: x.role === 'admin' ? 'admin' : 'tenant',
+      lotNumber: Number(x.lotNumber || 0),
+    });
+  }
+  if (self && !byId.has(self.id)) {
+    byId.set(self.id, {
+      id: self.id,
+      name: self.name,
+      role: self.role,
+      lotNumber: self.lotNumber,
+    });
+  }
+  return Array.from(byId.values()).sort((a, b) => {
+    if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+    return a.lotNumber - b.lotNumber;
+  });
+}
+
+async function touchPresence(user: PortalUser | null) {
+  if (!user) return;
+  try {
+    await setDoc(doc(db, 'portalPresence', user.id), {
+      actorId: user.id,
+      name: String(user.name || (user.role === 'admin' ? 'Administration' : `Lot #${user.lotNumber}`)).slice(0, 120),
+      role: user.role,
+      lotNumber: Number(user.lotNumber || 0),
+      lastSeen: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Presence heartbeat error:', err);
+  }
+}
+
+async function clearPresence(user: PortalUser | null) {
+  if (!user) return;
+  try {
+    await deleteDoc(doc(db, 'portalPresence', user.id));
+  } catch {
+    // Ignore cleanup errors on logout
+  }
+}
 
 function padLot(n: number): string {
   return String(Math.max(1, Math.min(40, Math.floor(n)))).padStart(2, '0');
@@ -586,7 +647,9 @@ export const firebasePortalApi = {
   },
 
   logout: async () => {
+    const prev = activePortalUser;
     activePortalUser = null;
+    await clearPresence(prev);
     await signOut(auth).catch(() => {});
   },
 
@@ -1575,21 +1638,28 @@ export const firebasePortalApi = {
   },
 
   getChat: async () => {
-    const snap = await getDocs(query(collection(db, 'portalChat'), orderBy('createdAt', 'asc'), limit(150)));
-    const messages: PortalChatMessage[] = snap.docs.map((d) => {
-      const x = d.data();
-      return {
-        messageId: String(x.messageId),
-        senderId: String(x.senderId),
-        senderName: String(x.senderName),
-        senderRole: x.senderRole === 'admin' ? 'admin' : 'tenant',
-        lotNumber: Number(x.lotNumber || 0),
-        text: String(x.text || ''),
-        attachment: (x.attachment as ChatAttachment | null) || null,
-        createdAt: tsToIso(x.createdAt),
-      };
-    });
-    const online: OnlineUser[] = activePortalUser
+    const [chatSnap, presenceSnap] = await Promise.all([
+      getDocs(query(collection(db, 'portalChat'), orderBy('createdAt', 'desc'), limit(150))),
+      getDocs(query(collection(db, 'portalPresence'), limit(50))).catch(() => null),
+    ]);
+    const messages: PortalChatMessage[] = chatSnap.docs
+      .map((d) => {
+        const x = d.data();
+        return {
+          messageId: String(x.messageId),
+          senderId: String(x.senderId),
+          senderName: String(x.senderName),
+          senderRole: x.senderRole === 'admin' ? ('admin' as const) : ('tenant' as const),
+          lotNumber: Number(x.lotNumber || 0),
+          text: String(x.text || ''),
+          attachment: (x.attachment as ChatAttachment | null) || null,
+          createdAt: tsToIso(x.createdAt),
+        };
+      })
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const online: OnlineUser[] = presenceSnap
+      ? parsePresenceOnline(presenceSnap.docs, activePortalUser)
+      : activePortalUser
       ? [{ id: activePortalUser.id, name: activePortalUser.name, role: activePortalUser.role, lotNumber: activePortalUser.lotNumber }]
       : [];
     return { messages, online };
@@ -1724,15 +1794,16 @@ export const firebasePortalApi = {
     onChatDeleted?: (messageId: string) => void;
     onInboxCreated?: (msg: PortalInboxMessage, meta?: { silent?: boolean }) => void;
     onInboxUpdated?: (msg: PortalInboxMessage) => void;
+    onPresence?: (online: OnlineUser[]) => void;
     onAnnouncement?: (ann: PortalAnnouncement) => void;
     onCondoUpdated?: () => void;
   }) => {
     if (!activePortalUser) return () => {};
-    const myId = activePortalUser.id;
-    let chatReady = false;
+    const currentUser = activePortalUser;
+    const myId = currentUser.id;
     const seenChat = new Set<string>();
     const unsubChat = onSnapshot(
-      query(collection(db, 'portalChat'), orderBy('createdAt', 'desc'), limit(100)),
+      query(collection(db, 'portalChat'), orderBy('createdAt', 'desc'), limit(150)),
       (snap) => {
         for (const change of snap.docChanges()) {
           const x = change.doc.data();
@@ -1746,22 +1817,39 @@ export const firebasePortalApi = {
             attachment: (x.attachment as ChatAttachment | null) || null,
             createdAt: tsToIso(x.createdAt),
           };
-          if (change.type === 'added') {
-            if (!chatReady) {
-              seenChat.add(msg.messageId);
-            } else if (!seenChat.has(msg.messageId)) {
-              seenChat.add(msg.messageId);
-              handlers.onChatCreated?.(msg);
-            }
+          if (change.type === 'added' || change.type === 'modified') {
+            seenChat.add(msg.messageId);
+            handlers.onChatCreated?.(msg);
           } else if (change.type === 'removed') {
             seenChat.delete(msg.messageId);
             handlers.onChatDeleted?.(msg.messageId);
           }
         }
-        chatReady = true;
       },
       (err) => {
         console.warn('Realtime chat listener error:', err);
+      }
+    );
+
+    let lastPresenceDocs: Array<{ data: () => DocumentData }> = [];
+    const emitPresence = () => {
+      handlers.onPresence?.(parsePresenceOnline(lastPresenceDocs, activePortalUser));
+    };
+    void touchPresence(currentUser);
+    const heartbeatTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        void touchPresence(currentUser);
+      }
+      emitPresence();
+    }, PRESENCE_HEARTBEAT_MS);
+    const unsubPresence = onSnapshot(
+      query(collection(db, 'portalPresence'), limit(50)),
+      (snap) => {
+        lastPresenceDocs = snap.docs;
+        emitPresence();
+      },
+      (err) => {
+        console.warn('Realtime presence listener error:', err);
       }
     );
 
@@ -1849,7 +1937,9 @@ export const firebasePortalApi = {
     );
 
     return () => {
+      window.clearInterval(heartbeatTimer);
       unsubChat();
+      unsubPresence();
       unsubInboxRecv();
       unsubInboxSent();
       unsubAnn();

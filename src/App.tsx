@@ -309,9 +309,15 @@ export default function App() {
 
     const disconnect = createRealtimeSocket(token, {
       onChatCreated: (msg) => {
-        setChatMessages((prev) =>
-          prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg]
-        );
+        setChatMessages((prev) => {
+          const idx = prev.findIndex((m) => m.messageId === msg.messageId);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = msg;
+            return next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          }
+          return [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        });
       },
       onChatDeleted: (id) => {
         setChatMessages((prev) => prev.filter((m) => m.messageId !== id));
@@ -429,6 +435,16 @@ export default function App() {
     [payments]
   );
 
+  const onlineNeighborsCount = useMemo(
+    () => onlineUsers.filter((u) => u.role === 'tenant').length,
+    [onlineUsers]
+  );
+
+  const latestChatMessages = useMemo(
+    () => [...chatMessages].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-3),
+    [chatMessages]
+  );
+
   const handleAuthenticated = (token: string, nextUser: PortalUser) => {
     if (nextUser.role !== 'admin') {
       clearAllSessionPasswords();
@@ -506,7 +522,7 @@ export default function App() {
         { id: 'payments', label: t.navPayments, icon: Wallet, count: pendingPaymentsCount || undefined },
         { id: 'works', label: lang === 'fr' ? 'Dépenses & Travaux' : 'المصاريف والأشغال', icon: Wrench },
         { id: 'announcements', label: lang === 'fr' ? 'Annonces' : 'الإعلانات', icon: Megaphone },
-        { id: 'chat', label: lang === 'fr' ? 'Discussion voisins' : 'محادثة الجيران', icon: MessageSquare },
+        { id: 'chat', label: lang === 'fr' ? 'Discussion voisins' : 'محادثة الجيران', icon: MessageSquare, count: onlineNeighborsCount || undefined },
         { id: 'inbox', label: lang === 'fr' ? 'Boîte de réception' : 'الرسائل', icon: Inbox, count: unreadInboxCount || undefined },
         { id: 'settings', label: lang === 'fr' ? 'Audit & Réglages' : 'الإعدادات والسجل', icon: Settings },
       ]
@@ -514,7 +530,7 @@ export default function App() {
         { id: 'dashboard', label: lang === 'fr' ? 'Mon espace' : 'حسابي', icon: LayoutDashboard },
         { id: 'works', label: lang === 'fr' ? 'Dépenses & Travaux' : 'المصاريف والأشغال', icon: Wrench },
         { id: 'announcements', label: lang === 'fr' ? 'Annonces' : 'الإعلانات', icon: Megaphone },
-        { id: 'chat', label: lang === 'fr' ? 'Discussion voisins' : 'محادثة الجيران', icon: MessageSquare },
+        { id: 'chat', label: lang === 'fr' ? 'Discussion voisins' : 'محادثة الجيران', icon: MessageSquare, count: onlineNeighborsCount || undefined },
         { id: 'inbox', label: lang === 'fr' ? 'Boîte de réception' : 'صندوق الرسائل', icon: Inbox, count: unreadInboxCount || undefined },
       ];
 
@@ -813,6 +829,62 @@ export default function App() {
                       ))}
                     </div>
                   </section>
+
+                  {/* Live Presence & Instant Chat Preview */}
+                  <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2 className="text-sm font-semibold text-slate-900">
+                          {lang === 'fr' ? 'Discussion instantanée' : 'المحادثة الفورية'}
+                        </h2>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-0.5 tabular-nums">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          {lang === 'fr'
+                            ? `${onlineNeighborsCount} voisin${onlineNeighborsCount > 1 ? 's' : ''} connecté${onlineNeighborsCount > 1 ? 's' : ''}`
+                            : `${onlineNeighborsCount} جار متصل`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('chat')}
+                        className="text-xs font-medium text-[#0F766E] hover:underline cursor-pointer"
+                      >
+                        {lang === 'fr' ? 'Ouvrir la discussion' : 'فتح المحادثة'}
+                      </button>
+                    </div>
+                    {latestChatMessages.length === 0 ? (
+                      <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
+                        {lang === 'fr' ? 'Aucun message pour le moment.' : 'لا توجد رسائل بعد.'}
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {latestChatMessages.map((m) => (
+                          <div key={m.messageId} className="pt-2.5 pb-1 flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <span className="text-xs font-semibold text-slate-800">
+                                {m.senderRole === 'admin'
+                                  ? lang === 'fr' ? 'Administration' : 'الإدارة'
+                                  : m.senderName}
+                              </span>
+                              <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 break-words">
+                                {m.text.trim()
+                                  ? m.text
+                                  : m.attachment?.type === 'image'
+                                  ? lang === 'fr' ? 'Photo partagée' : 'صورة'
+                                  : m.attachment?.label || m.attachment?.url || ''}
+                              </p>
+                            </div>
+                            <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                              {new Date(m.createdAt).toLocaleTimeString('fr-FR', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 </div>
               )}
 
@@ -910,6 +982,62 @@ export default function App() {
                         <p className="text-xs text-slate-600 mt-1 line-clamp-2">{a.content}</p>
                       </div>
                     ))}
+                  </section>
+
+                  {/* Live Presence & Instant Chat Preview */}
+                  <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2 className="text-sm font-semibold text-slate-900">
+                          {lang === 'fr' ? 'Discussion instantanée' : 'المحادثة الفورية'}
+                        </h2>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-0.5 tabular-nums">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          {lang === 'fr'
+                            ? `${onlineNeighborsCount} voisin${onlineNeighborsCount > 1 ? 's' : ''} connecté${onlineNeighborsCount > 1 ? 's' : ''}`
+                            : `${onlineNeighborsCount} جار متصل`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('chat')}
+                        className="text-xs font-medium text-[#0F766E] hover:underline cursor-pointer"
+                      >
+                        {lang === 'fr' ? 'Ouvrir la discussion' : 'فتح المحادثة'}
+                      </button>
+                    </div>
+                    {latestChatMessages.length === 0 ? (
+                      <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
+                        {lang === 'fr' ? 'Aucun message pour le moment.' : 'لا توجد رسائل بعد.'}
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {latestChatMessages.map((m) => (
+                          <div key={m.messageId} className="pt-2.5 pb-1 flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <span className="text-xs font-semibold text-slate-800">
+                                {m.senderRole === 'admin'
+                                  ? lang === 'fr' ? 'Administration' : 'الإدارة'
+                                  : m.senderName}
+                              </span>
+                              <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 break-words">
+                                {m.text.trim()
+                                  ? m.text
+                                  : m.attachment?.type === 'image'
+                                  ? lang === 'fr' ? 'Photo partagée' : 'صورة'
+                                  : m.attachment?.label || m.attachment?.url || ''}
+                              </p>
+                            </div>
+                            <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                              {new Date(m.createdAt).toLocaleTimeString('fr-FR', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </section>
 
                   {/* My Receipts */}
@@ -1316,7 +1444,9 @@ export default function App() {
                   onlineUsers={onlineUsers}
                   onChatSent={(msg) =>
                     setChatMessages((prev) =>
-                      prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg]
+                      prev.some((m) => m.messageId === msg.messageId)
+                        ? prev
+                        : [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
                     )
                   }
                   onChatDeleted={(id) =>
@@ -1342,6 +1472,11 @@ export default function App() {
                     const res = await api.getInbox();
                     setInboxMessages(res.messages);
                     setContacts(res.contacts);
+                  }}
+                  onRefreshChat={async () => {
+                    const res = await api.getChat();
+                    setChatMessages(res.messages);
+                    setOnlineUsers(res.online);
                   }}
                 />
               )}

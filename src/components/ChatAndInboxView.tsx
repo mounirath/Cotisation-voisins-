@@ -7,6 +7,7 @@ import {
   MessageSquare,
   RefreshCw,
   Send,
+  Smile,
   Trash2,
   Users,
   X,
@@ -36,6 +37,7 @@ interface ChatAndInboxViewProps {
   onInboxSent: (msg: PortalInboxMessage) => void;
   onInboxMarkedRead: (partnerId: string) => void;
   onRefreshInbox?: () => Promise<void>;
+  onRefreshChat?: () => Promise<void>;
 }
 
 function renderMessageText(text: string) {
@@ -62,16 +64,38 @@ function renderMessageText(text: string) {
   });
 }
 
+const EMOJI_GROUPS: Array<{ labelFr: string; labelAr: string; emojis: string[] }> = [
+  {
+    labelFr: 'Expressions',
+    labelAr: 'تعابير',
+    emojis: ['😀', '😊', '😄', '😁', '😂', '😉', '😍', '🙏', '🤝', '👍', '👎', '👏', '👌', '✌️', '❤️', '🥳', '🙌', '💯'],
+  },
+  {
+    labelFr: 'Immeuble',
+    labelAr: 'العمارة',
+    emojis: ['🏠', '🏢', '🚪', '🔑', '🔒', '💡', '💧', '🚿', '🛠️', '🔧', '🧹', '🗑️', '🚗', '🅿️', '📦', '🛡️'],
+  },
+  {
+    labelFr: 'Infos',
+    labelAr: 'معلومات',
+    emojis: ['✅', '❌', '⚠️', '🚨', '📢', '📅', '⏰', '💰', '📄', '📸', '📞', '💬', '🎉', '🌟', '❓', 'ℹ️'],
+  },
+];
+
 function AttachmentComposer({
   attachment,
   onChange,
+  onInsertEmoji,
   lang,
 }: {
   attachment: ChatAttachment | null;
   onChange: (att: ChatAttachment | null) => void;
+  onInsertEmoji?: (emoji: string) => void;
   lang: LangCode;
 }) {
   const [linkOpen, setLinkOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [emojiTab, setEmojiTab] = useState(0);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -168,7 +192,50 @@ function AttachmentComposer({
         </div>
       )}
 
-      <div className="flex items-center gap-2">
+      {emojiOpen && onInsertEmoji && (
+        <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2 max-w-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              {EMOJI_GROUPS.map((group, idx) => (
+                <button
+                  key={group.labelFr}
+                  type="button"
+                  onClick={() => setEmojiTab(idx)}
+                  className={`px-2 py-1 text-[11px] font-medium rounded-md cursor-pointer ${
+                    emojiTab === idx
+                      ? 'bg-[#0F766E] text-white'
+                      : 'text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {lang === 'fr' ? group.labelFr : group.labelAr}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setEmojiOpen(false)}
+              className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+              aria-label="Fermer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-8 sm:grid-cols-9 gap-1">
+            {EMOJI_GROUPS[emojiTab].emojis.map((emoji, idx) => (
+              <button
+                key={`${emoji}-${idx}`}
+                type="button"
+                onClick={() => onInsertEmoji(emoji)}
+                className="h-8 w-8 flex items-center justify-center text-lg rounded-lg hover:bg-white hover:shadow-xs transition-colors cursor-pointer"
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 flex-wrap">
         <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
           <ImageIcon className="w-3.5 h-3.5" />
           <span>{uploading ? '...' : lang === 'fr' ? 'Photo' : 'صورة'}</span>
@@ -184,12 +251,32 @@ function AttachmentComposer({
         </label>
         <button
           type="button"
-          onClick={() => setLinkOpen((v) => !v)}
+          onClick={() => {
+            setLinkOpen((v) => !v);
+            setEmojiOpen(false);
+          }}
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
         >
           <Link2 className="w-3.5 h-3.5" />
           <span>{lang === 'fr' ? 'Lien' : 'رابط'}</span>
         </button>
+        {onInsertEmoji && (
+          <button
+            type="button"
+            onClick={() => {
+              setEmojiOpen((v) => !v);
+              setLinkOpen(false);
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg cursor-pointer ${
+              emojiOpen
+                ? 'bg-teal-100 text-[#0F766E]'
+                : 'text-slate-700 bg-slate-100 hover:bg-slate-200'
+            }`}
+          >
+            <Smile className="w-3.5 h-3.5" />
+            <span>{lang === 'fr' ? 'Emoji' : 'إيموجي'}</span>
+          </button>
+        )}
       </div>
     </div>
   );
@@ -252,17 +339,37 @@ export function ChatAndInboxView({
   onInboxSent,
   onInboxMarkedRead,
   onRefreshInbox,
+  onRefreshChat,
 }: ChatAndInboxViewProps) {
   const [text, setText] = useState('');
   const [attachment, setAttachment] = useState<ChatAttachment | null>(null);
   const [sending, setSending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [showOnlineList, setShowOnlineList] = useState(false);
   const [selectedContactId, setSelectedContactId] = useState<string>(
     currentUser.role === 'admin' ? (contacts[0]?.id || 'lot_01') : 'admin'
   );
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleInsertEmoji = (emoji: string) => {
+    const el = inputRef.current;
+    if (!el) {
+      setText((prev) => prev + emoji);
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const next = text.slice(0, start) + emoji + text.slice(end);
+    setText(next);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + emoji.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
 
   useEffect(() => {
     if (contacts.length > 0 && !contacts.some((c) => c.id === selectedContactId)) {
@@ -314,6 +421,26 @@ export function ChatAndInboxView({
       return a.lotNumber - b.lotNumber;
     });
   }, [contacts, unreadByContact, lastMsgByContact]);
+
+  const sortedChatMessages = useMemo(
+    () => [...chatMessages].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    [chatMessages]
+  );
+
+  const onlineNeighborsCount = useMemo(
+    () => onlineUsers.filter((u) => u.role === 'tenant').length,
+    [onlineUsers]
+  );
+
+  const handleRefreshChat = async () => {
+    if (!onRefreshChat || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefreshChat();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleRefresh = async () => {
     if (!onRefreshInbox || refreshing) return;
@@ -381,17 +508,62 @@ export function ChatAndInboxView({
               {lang === 'fr' ? 'Discussion des voisins' : 'محادثة الجيران'}
             </h1>
           </div>
-          <div className="inline-flex items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-1.5 tabular-nums">
-            <Users className="w-3.5 h-3.5 text-emerald-700" />
-            <span>
-              {onlineUsers.length} {lang === 'fr' ? 'en ligne' : 'متصل الآن'}
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowOnlineList((v) => !v)}
+              className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-1.5 tabular-nums cursor-pointer"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              <Users className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span>
+                {lang === 'fr'
+                  ? `${onlineNeighborsCount} voisin${onlineNeighborsCount > 1 ? 's' : ''} connecté${onlineNeighborsCount > 1 ? 's' : ''} (${onlineUsers.length} au total)`
+                  : `${onlineNeighborsCount} جار متصل (${onlineUsers.length} إجمالاً)`}
+              </span>
+            </button>
+            {onRefreshChat && (
+              <button
+                type="button"
+                onClick={() => void handleRefreshChat()}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>{lang === 'fr' ? 'Actualiser' : 'تحديث'}</span>
+              </button>
+            )}
           </div>
         </div>
 
+        {showOnlineList && onlineUsers.length > 0 && (
+          <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-slate-600">
+              {lang === 'fr' ? 'Connectés actuellement :' : 'المتصلون حالياً:'}
+            </span>
+            {onlineUsers.map((u) => (
+              <span
+                key={u.id}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium ${
+                  u.role === 'admin'
+                    ? 'bg-teal-50 text-[#0F766E] border border-teal-200'
+                    : 'bg-slate-100 text-slate-800 border border-slate-200'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                {u.role === 'admin'
+                  ? lang === 'fr' ? 'Administration' : 'الإدارة'
+                  : u.lotNumber > 0
+                  ? `${lang === 'fr' ? 'Lot' : 'شقة'} #${u.lotNumber} — ${u.name}`
+                  : u.name}
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="bg-white border border-slate-200 rounded-xl flex flex-col h-[calc(100vh-230px)] min-h-[460px]">
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 clean-scroll">
-            {chatMessages.map((m) => {
+            {sortedChatMessages.map((m) => {
               const isMine = m.senderId === currentUser.id;
               return (
                 <div
@@ -458,9 +630,15 @@ export function ChatAndInboxView({
                 {sendError}
               </p>
             )}
-            <AttachmentComposer attachment={attachment} onChange={setAttachment} lang={lang} />
+            <AttachmentComposer
+              attachment={attachment}
+              onChange={setAttachment}
+              onInsertEmoji={handleInsertEmoji}
+              lang={lang}
+            />
             <div className="flex items-center gap-2">
               <input
+                ref={inputRef}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder={
@@ -626,9 +804,15 @@ export function ChatAndInboxView({
                 {sendError}
               </p>
             )}
-            <AttachmentComposer attachment={attachment} onChange={setAttachment} lang={lang} />
+            <AttachmentComposer
+              attachment={attachment}
+              onChange={setAttachment}
+              onInsertEmoji={handleInsertEmoji}
+              lang={lang}
+            />
             <div className="flex items-center gap-2">
               <input
+                ref={inputRef}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder={

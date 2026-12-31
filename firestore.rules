@@ -518,6 +518,16 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
 
+    function isValidPortalPresence(d) {
+      return d.keys().hasAll(['actorId', 'name', 'role', 'lotNumber', 'lastSeen'])
+        && d.keys().hasOnly(['actorId', 'name', 'role', 'lotNumber', 'lastSeen'])
+        && (d.actorId == 'admin' || isValidUnitId(d.actorId))
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
+        && d.role is string && d.role in ['admin', 'tenant']
+        && d.lotNumber is number && d.lotNumber >= 0 && d.lotNumber <= 40
+        && d.lastSeen is timestamp;
+    }
+
     // --- Legacy Google-Auth Collection Rules ---
 
     match /admins/{adminUid} {
@@ -938,6 +948,28 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidUnitId(unitId) && isPortalAdmin();
+    }
+
+    match /portalPresence/{actorId} {
+      allow get: if (actorId == 'admin' || isValidUnitId(actorId)) && isPortalMember();
+      allow list: if isPortalMember();
+      allow create: if (actorId == 'admin' || isValidUnitId(actorId))
+        && isPortalMember()
+        && actorId == portalActorId()
+        && isValidPortalPresence(incoming())
+        && incoming().actorId == actorId
+        && incoming().role == portalActorRole()
+        && incoming().lastSeen == request.time;
+      allow update: if (actorId == 'admin' || isValidUnitId(actorId))
+        && isPortalMember()
+        && actorId == portalActorId()
+        && isValidPortalPresence(incoming())
+        && incoming().actorId == actorId
+        && incoming().role == portalActorRole()
+        && incoming().lastSeen == request.time;
+      allow delete: if (actorId == 'admin' || isValidUnitId(actorId))
+        && isPortalMember()
+        && actorId == portalActorId();
     }
   }
 }

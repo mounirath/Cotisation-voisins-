@@ -335,6 +335,10 @@
     "/portalPasswordResets/{unitId}": {
       "schema": { "$ref": "#/entities/PortalPasswordReset" },
       "description": "Demandes de mot de passe oublié par lot (#1-#40), création publique bornée (1 demande en attente par lot), lecture et suppression réservées à l'administration."
+    },
+    "/portalPresence/{actorId}": {
+      "schema": "PortalPresence",
+      "description": "Présence en ligne en temps réel des voisins et de l'administration (heartbeat)."
     }
   }
 }
