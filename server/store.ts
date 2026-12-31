@@ -174,6 +174,15 @@ export interface ServerSettings {
   updatedAt: string;
 }
 
+export interface ServerPasswordResetRequest {
+  unitId: string;
+  lotNumber: number;
+  contact: string;
+  note: string;
+  status: 'pending';
+  createdAt: string;
+}
+
 export interface ServerDatabase {
   adminCredentials: ServerAdminCredentials | null;
   settings: ServerSettings;
@@ -186,6 +195,7 @@ export interface ServerDatabase {
   chatMessages: ServerChatMessage[];
   inboxMessages: ServerInboxMessage[];
   auditLogs: ServerAuditLog[];
+  passwordResetRequests: ServerPasswordResetRequest[];
 }
 
 export const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -556,6 +566,7 @@ function createInitialDatabase(): ServerDatabase {
         createdAt: now,
       },
     ],
+    passwordResetRequests: [],
   };
 }
 
@@ -567,7 +578,13 @@ export function getDb(): ServerDatabase {
   if (fs.existsSync(STORE_PATH)) {
     try {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
-      dbCache = JSON.parse(raw) as ServerDatabase;
+      const parsed = JSON.parse(raw) as Partial<ServerDatabase>;
+      dbCache = {
+        ...(parsed as ServerDatabase),
+        passwordResetRequests: Array.isArray(parsed.passwordResetRequests)
+          ? parsed.passwordResetRequests
+          : [],
+      };
       return dbCache;
     } catch {
       // Fallback to fresh store if corrupted

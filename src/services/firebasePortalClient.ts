@@ -38,6 +38,7 @@ import type {
   ExpenseKind,
   InboxContact,
   OnlineUser,
+  PasswordResetRequest,
   PlannedStatus,
   PortalAnnouncement,
   PortalAuditLog,
@@ -577,6 +578,34 @@ export const firebasePortalApi = {
     await signOut(auth).catch(() => {});
   },
 
+  requestPasswordReset: async (payload: { lotNumber: number; contact: string; note?: string }) => {
+    const lot = Math.max(1, Math.min(40, Math.floor(payload.lotNumber)));
+    const contact = String(payload.contact || '').trim().slice(0, 120);
+    const note = String(payload.note || '').trim().slice(0, 300);
+    if (contact.length < 3) {
+      throw new Error('Veuillez indiquer votre nom ou numéro de téléphone.');
+    }
+    const unitId = unitIdFromLot(lot);
+    try {
+      await setDoc(doc(db, 'portalPasswordResets', unitId), {
+        unitId,
+        lotNumber: lot,
+        contact,
+        note,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      // Existing pending doc triggers permission-denied because update is disallowed
+      if (code === 'permission-denied' || code === 'already-exists') {
+        return { ok: true };
+      }
+      throw err;
+    }
+    return { ok: true };
+  },
+
   getState: async (): Promise<PortalStateResponse> => {
     if (!activePortalUser) throw new Error('Non authentifié.');
     const isAdmin = activePortalUser.role === 'admin';
@@ -661,14 +690,27 @@ export const firebasePortalApi = {
     const activeCamp = campaigns.find((c) => c.status === 'active') || campaigns[0];
 
     if (isAdmin) {
-      const [unitsSnap, statusesSnap, paymentsSnap, logsSnap, inboxInSnap, keysSnap] = await Promise.all([
+      const [unitsSnap, statusesSnap, paymentsSnap, logsSnap, inboxInSnap, keysSnap, resetsSnap] = await Promise.all([
         getDocs(query(collection(db, 'portalUnits'), orderBy('lotNumber', 'asc'), limit(40))),
         getDocs(query(collection(db, 'portalUnitStatuses'), limit(400))),
         getDocs(query(collection(db, 'portalPayments'), orderBy('createdAt', 'desc'), limit(200))),
         getDocs(query(collection(db, 'portalAuditLogs'), orderBy('createdAt', 'desc'), limit(80))),
         getDocs(query(collection(db, 'portalInbox'), where('recipientId', '==', 'admin'), limit(200))),
         getDocs(query(collection(db, 'portalAccessKeys'), limit(40))),
+        getDocs(query(collection(db, 'portalPasswordResets'), orderBy('createdAt', 'desc'), limit(40))),
       ]);
+
+      const passwordResetRequests: PasswordResetRequest[] = resetsSnap.docs.map((d) => {
+        const x = d.data();
+        return {
+          unitId: String(x.unitId),
+          lotNumber: Number(x.lotNumber),
+          contact: String(x.contact || ''),
+          note: String(x.note || ''),
+          status: 'pending',
+          createdAt: tsToIso(x.createdAt),
+        };
+      });
 
       const keyMap = new Map<string, Record<string, unknown>>();
       for (const kd of keysSnap.docs) {
@@ -769,6 +811,7 @@ export const firebasePortalApi = {
         expenses,
         announcements,
         auditLogs,
+        passwordResetRequests,
         summary: {
           totalCollected,
           totalSpent,
@@ -1000,6 +1043,7 @@ export const firebasePortalApi = {
       updatedAt: now,
     });
     await batch.commit();
+    await deleteDoc(doc(db, 'portalPasswordResets', unitId)).catch(() => {});
     await addAudit('set_tenant_password', 'unit', unitId, `Mot de passe locataire créé par l’administration pour Lot #${lot}.`);
 
     return {
@@ -1011,6 +1055,19 @@ export const firebasePortalApi = {
       password: autoGenerate ? targetPassword : undefined,
       createdAt: isoNow,
     };
+  },
+
+  dismissPasswordReset: async (lotNumber: number) => {
+    const lot = Math.max(1, Math.min(40, Math.floor(lotNumber)));
+    const unitId = unitIdFromLot(lot);
+    await deleteDoc(doc(db, 'portalPasswordResets', unitId)).catch(() => {});
+    await addAudit(
+      'dismiss_password_reset',
+      'unit',
+      unitId,
+      `Demande de mot de passe oublié traitée/ignorée pour Lot #${lot}.`
+    );
+    return { ok: true };
   },
 
   generatePasswordsBatch: async (

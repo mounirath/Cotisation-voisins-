@@ -504,6 +504,17 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
 
+    function isValidPortalPasswordReset(d) {
+      return d.keys().hasAll(['unitId', 'lotNumber', 'contact', 'note', 'status', 'createdAt'])
+        && d.keys().hasOnly(['unitId', 'lotNumber', 'contact', 'note', 'status', 'createdAt'])
+        && isValidUnitId(d.unitId)
+        && d.lotNumber is number && d.lotNumber >= 1 && d.lotNumber <= 40
+        && d.contact is string && d.contact.size() >= 3 && d.contact.size() <= 120
+        && d.note is string && d.note.size() <= 300
+        && d.status is string && d.status == 'pending'
+        && d.createdAt is timestamp;
+    }
+
     // --- Legacy Google-Auth Collection Rules ---
 
     match /admins/{adminUid} {
@@ -912,6 +923,18 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if false;
+    }
+
+    match /portalPasswordResets/{unitId} {
+      allow get: if isValidUnitId(unitId) && isPortalAdmin();
+      allow list: if isPortalAdmin();
+      allow create: if isValidUnitId(unitId)
+        && isValidPortalPasswordReset(incoming())
+        && incoming().unitId == unitId
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidUnitId(unitId) && isPortalAdmin();
     }
   }
 }

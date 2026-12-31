@@ -526,6 +526,47 @@ app.get('/api/uploads/:filename', (req, res) => {
   res.sendFile(resolved);
 });
 
+// Tenant forgot-password request (public, zero account enumeration)
+app.post('/api/auth/tenant/forgot-password', (req, res) => {
+  const db = getDb();
+  const lotNumber = Math.floor(Number(req.body?.lotNumber));
+  const contact = String(req.body?.contact || '').trim().slice(0, 120);
+  const note = String(req.body?.note || '').trim().slice(0, 300);
+
+  if (!Number.isFinite(lotNumber) || lotNumber < 1 || lotNumber > 40) {
+    res.status(400).json({ error: 'Numéro de lot invalide (1 à 40).' });
+    return;
+  }
+  if (contact.length < 3) {
+    res.status(400).json({ error: 'Veuillez indiquer votre nom ou numéro de téléphone.' });
+    return;
+  }
+
+  const unitId = unitIdFromLot(lotNumber);
+  const existing = db.passwordResetRequests.find((r) => r.unitId === unitId);
+  if (!existing) {
+    db.passwordResetRequests.unshift({
+      unitId,
+      lotNumber,
+      contact,
+      note,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+    addAudit(
+      db,
+      'tenant',
+      'forgot_password_request',
+      'unit',
+      unitId,
+      `Demande de mot de passe oublié pour Lot #${lotNumber}.`
+    );
+    saveDb(db);
+    broadcastAll({ type: 'condo:updated' });
+  }
+  res.json({ ok: true });
+});
+
 // ========================
 // CONDO STATE ROUTE (RBAC FILTERED)
 // ========================
@@ -567,6 +608,7 @@ app.get('/api/condo/state', requireAuth, (req: AuthedRequest, res) => {
       expenses: db.expenses,
       announcements: db.announcements,
       auditLogs: db.auditLogs,
+      passwordResetRequests: db.passwordResetRequests,
       summary: {
         totalCollected,
         totalSpent,
@@ -760,6 +802,7 @@ app.post('/api/condo/units/:lotNumber/reset-password', requireAdmin, (req: Authe
     unit.accessKeyStatus = 'used';
     unit.accessKeyUsedAt = now;
     unit.updatedAt = now;
+    db.passwordResetRequests = db.passwordResetRequests.filter((r) => r.unitId !== unit.unitId);
     addAudit(
       db,
       'admin',
@@ -791,6 +834,7 @@ app.post('/api/condo/units/:lotNumber/reset-password', requireAdmin, (req: Authe
     unit.accessKeyHash = null;
     unit.accessKeyStatus = 'used';
     unit.accessKeyUsedAt = now;
+    db.passwordResetRequests = db.passwordResetRequests.filter((r) => r.unitId !== unit.unitId);
   }
   unit.updatedAt = now;
   addAudit(
@@ -812,6 +856,31 @@ app.post('/api/condo/units/:lotNumber/reset-password', requireAdmin, (req: Authe
     lotNumber: unit.lotNumber,
     ownerName: unit.ownerName,
   });
+});
+
+app.delete('/api/condo/password-resets/:lotNumber', requireAdmin, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const lotNumber = Math.floor(Number(req.params.lotNumber));
+  if (!Number.isFinite(lotNumber) || lotNumber < 1 || lotNumber > 40) {
+    res.status(400).json({ error: 'Numéro de lot invalide.' });
+    return;
+  }
+  const unitId = unitIdFromLot(lotNumber);
+  const before = db.passwordResetRequests.length;
+  db.passwordResetRequests = db.passwordResetRequests.filter((r) => r.unitId !== unitId);
+  if (db.passwordResetRequests.length !== before) {
+    addAudit(
+      db,
+      'admin',
+      'dismiss_password_reset',
+      'unit',
+      unitId,
+      `Demande de mot de passe oublié traitée/ignorée pour Lot #${lotNumber}.`
+    );
+    saveDb(db);
+    broadcastAll({ type: 'condo:updated' });
+  }
+  res.json({ ok: true });
 });
 
 app.post('/api/condo/passwords/generate-batch', requireAdmin, (req: AuthedRequest, res) => {

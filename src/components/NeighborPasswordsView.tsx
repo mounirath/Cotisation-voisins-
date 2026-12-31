@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Dices,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   LockKeyhole,
@@ -13,7 +15,10 @@ import {
 import { api, getBackendMode } from '../services/apiClient';
 import { copyToClipboard } from '../utils/clipboard';
 import type { LangCode } from '../types/condo';
-import type { GeneratedNeighborPassword, PortalUnit } from '../types/portal';
+import type { GeneratedNeighborPassword, PasswordResetRequest, PortalUnit } from '../types/portal';
+
+const FIREBASE_USERS_URL =
+  'https://console.firebase.google.com/project/elegant-impulse-s53bd/authentication/users';
 
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
 const PASSWORD_SYMBOLS = '!@#$%&*?';
@@ -32,6 +37,7 @@ function generateLocalPassword(length: number, includeSymbols: boolean): string 
 
 interface NeighborPasswordsViewProps {
   units: PortalUnit[];
+  resetRequests: PasswordResetRequest[];
   lang: LangCode;
   generatedMap: Record<number, GeneratedNeighborPassword>;
   onRecordPasswords: (items: GeneratedNeighborPassword[]) => void;
@@ -41,6 +47,7 @@ interface NeighborPasswordsViewProps {
 
 export function NeighborPasswordsView({
   units,
+  resetRequests,
   lang,
   generatedMap,
   onRecordPasswords,
@@ -143,15 +150,34 @@ export function NeighborPasswordsView({
             createdAt: res.createdAt || new Date().toISOString(),
           },
         ]);
+        await copyToClipboard(res.password);
       }
       await onChanged();
       onToast(
         lang === 'fr'
-          ? `Mot de passe généré pour Lot #${unit.lotNumber}.`
-          : `تم توليد كلمة مرور للشقة #${unit.lotNumber}.`
+          ? `Mot de passe généré et copié pour Lot #${unit.lotNumber}.`
+          : `تم توليد ونسخ كلمة مرور للشقة #${unit.lotNumber}.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la génération.');
+    } finally {
+      setRowBusyLot(null);
+    }
+  };
+
+  const handleDismissReset = async (lotNumber: number) => {
+    setRowBusyLot(lotNumber);
+    setError(null);
+    try {
+      await api.dismissPasswordReset(lotNumber);
+      await onChanged();
+      onToast(
+        lang === 'fr'
+          ? `Demande du Lot #${lotNumber} marquée comme traitée.`
+          : `تم إغلاق طلب الشقة #${lotNumber}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la suppression de la demande.');
     } finally {
       setRowBusyLot(null);
     }
@@ -269,6 +295,84 @@ export function NeighborPasswordsView({
           )}
         </div>
       </div>
+
+      {/* Pending Forgot-Password Requests */}
+      {resetRequests.length > 0 && (
+        <section className="bg-amber-50 border border-amber-200 rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-amber-950 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              {lang === 'fr'
+                ? `Demandes « Mot de passe oublié » en attente (${resetRequests.length})`
+                : `طلبات « نسيت كلمة المرور » قيد الانتظار (${resetRequests.length})`}
+            </h2>
+          </div>
+          <div className="divide-y divide-amber-200/70">
+            {resetRequests.map((req) => {
+              const unit = units.find((u) => u.lotNumber === req.lotNumber);
+              const existingOnFirebase = isFirebase && Boolean(unit?.hasPassword);
+              const rowBusy = rowBusyLot === req.lotNumber || busy;
+              return (
+                <div
+                  key={req.unitId}
+                  className="py-3 first:pt-1 last:pb-0 flex flex-wrap items-start justify-between gap-3"
+                >
+                  <div className="text-xs text-amber-950 space-y-0.5">
+                    <p className="font-semibold">
+                      {lang === 'fr' ? `Lot #${req.lotNumber}` : `شقة #${req.lotNumber}`}
+                      {unit?.ownerName ? ` · ${unit.ownerName}` : ''}
+                    </p>
+                    <p className="text-amber-900">
+                      {lang === 'fr' ? 'Contact saisi :' : 'بيانات الاتصال:'}{' '}
+                      <span className="font-medium">{req.contact}</span>
+                    </p>
+                    {req.note && (
+                      <p className="text-amber-800 italic">« {req.note} »</p>
+                    )}
+                    <p className="text-[11px] text-amber-700">
+                      {new Date(req.createdAt).toLocaleString(lang === 'fr' ? 'fr-FR' : 'ar-DZ', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {existingOnFirebase ? (
+                      <a
+                        href={FIREBASE_USERS_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        {lang === 'fr' ? 'Ouvrir Firebase Auth' : 'فتح Firebase Auth'}
+                      </a>
+                    ) : unit ? (
+                      <button
+                        type="button"
+                        disabled={rowBusy}
+                        onClick={() => void handleSingleAuto(unit)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-50 rounded-lg cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        {lang === 'fr' ? 'Nouveau mot de passe & copier' : 'توليد ونسخ كلمة جديدة'}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={rowBusy}
+                      onClick={() => void handleDismissReset(req.lotNumber)}
+                      className="px-3 py-1.5 text-xs font-medium text-amber-900 bg-white/80 border border-amber-300 hover:bg-white disabled:opacity-50 rounded-lg cursor-pointer"
+                    >
+                      {lang === 'fr' ? 'Marquer traitée' : 'تمت المعالجة'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* KPIs + Generator Options */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

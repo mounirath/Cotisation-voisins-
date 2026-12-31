@@ -36,7 +36,7 @@ export function PortalAuthScreen({
   onAuthenticated,
 }: PortalAuthScreenProps) {
   const [roleTab, setRoleTab] = useState<'tenant' | 'admin'>('tenant');
-  const [tenantMode, setTenantMode] = useState<'login' | 'register'>('login');
+  const [tenantMode, setTenantMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [activeHeroSrc, setActiveHeroSrc] = useState<string>(heroImageUrl?.trim() || HERO_IMAGE);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -56,6 +56,11 @@ export function PortalAuthScreen({
   const [tenantPhone, setTenantPhone] = useState('');
   const [tenantAccessKey, setTenantAccessKey] = useState('');
   const [tenantPassword, setTenantPassword] = useState('');
+
+  // Forgot-password state
+  const [forgotContact, setForgotContact] = useState('');
+  const [forgotNote, setForgotNote] = useState('');
+  const [forgotSent, setForgotSent] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +102,37 @@ export function PortalAuthScreen({
   const handleTenantSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (tenantMode === 'forgot') {
+      const contact = forgotContact.trim();
+      if (contact.length < 3) {
+        setError(
+          lang === 'fr'
+            ? 'Veuillez indiquer votre nom ou numéro de téléphone.'
+            : 'يرجى إدخال اسمك أو رقم هاتفك.'
+        );
+        return;
+      }
+      setBusy(true);
+      try {
+        await api.requestPasswordReset({
+          lotNumber,
+          contact,
+          note: forgotNote.trim(),
+        });
+        setForgotSent(true);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : lang === 'fr'
+            ? 'Impossible d’envoyer la demande.'
+            : 'تعذر إرسال الطلب.'
+        );
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     setBusy(true);
     try {
       const res =
@@ -363,6 +399,8 @@ export function PortalAuthScreen({
                     <h2 className="text-xl font-bold text-slate-900">
                       {tenantMode === 'login'
                         ? lang === 'fr' ? 'Connexion Locataire' : 'دخول الساكن'
+                        : tenantMode === 'forgot'
+                        ? lang === 'fr' ? 'Mot de passe oublié' : 'نسيت كلمة المرور'
                         : lang === 'fr' ? 'Activer mon lot (#1–#40)' : 'تفعيل شقتي (#1–#40)'}
                     </h2>
                     <p className="text-xs text-slate-600 mt-1">
@@ -370,6 +408,10 @@ export function PortalAuthScreen({
                         ? lang === 'fr'
                           ? 'Connectez-vous avec votre numéro de lot et le mot de passe remis par l’administration.'
                           : 'سجّل الدخول برقم الشقة وكلمة المرور المسلّمة من الإدارة.'
+                        : tenantMode === 'forgot'
+                        ? lang === 'fr'
+                          ? 'Envoyez une demande de récupération : l’administration vous transmettra un nouveau mot de passe.'
+                          : 'أرسل طلباً للإدارة لاستعادة كلمة مرور جديدة لشقتك.'
                         : lang === 'fr'
                         ? 'Accédez aux travaux accomplis, futurs travaux, annonces et discussion.'
                         : 'اطلع على الأشغال المنجزة والمستقبلية والإعلانات والمحادثة.'}
@@ -377,11 +419,12 @@ export function PortalAuthScreen({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit flex-wrap">
                   <button
                     type="button"
                     onClick={() => {
                       setTenantMode('login');
+                      setForgotSent(false);
                       setError(null);
                     }}
                     className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
@@ -394,6 +437,7 @@ export function PortalAuthScreen({
                     type="button"
                     onClick={() => {
                       setTenantMode('register');
+                      setForgotSent(false);
                       setError(null);
                     }}
                     className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
@@ -402,84 +446,203 @@ export function PortalAuthScreen({
                   >
                     {lang === 'fr' ? 'Activer mon lot' : 'تفعيل حسابي'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTenantMode('forgot');
+                      setForgotSent(false);
+                      setError(null);
+                    }}
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                      tenantMode === 'forgot' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'fr' ? 'Mot de passe oublié' : 'نسيت كلمة المرور'}
+                  </button>
                 </div>
 
-                <label className="block text-xs font-medium text-slate-700">
-                  {lang === 'fr' ? 'Numéro de lot / voisin (1 à 40)' : 'رقم الشقة (1 إلى 40)'}
-                  <select
-                    value={lotNumber}
-                    onChange={(e) => setLotNumber(Number(e.target.value))}
-                    className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-teal-600 tabular-nums"
-                  >
-                    {Array.from({ length: 40 }, (_, i) => i + 1).map((n) => (
-                      <option key={n} value={n}>
-                        {lang === 'fr' ? `Lot #${n}` : `شقة #${n}`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                {tenantMode === 'register' && (
-                  <div className="space-y-3">
-                    <label className="block text-xs font-medium text-slate-700">
-                      {lang === 'fr'
-                        ? 'Clé d’accès remise par l’administration'
-                        : 'مفتاح الدخول المسلّم من الإدارة'}
-                      <input
-                        required
-                        value={tenantAccessKey}
-                        onChange={(e) => setTenantAccessKey(e.target.value.toUpperCase())}
-                        placeholder={`B54-${String(lotNumber).padStart(2, '0')}-XXXXXXXX`}
-                        dir="ltr"
-                        className="mt-1 w-full px-3 py-2.5 text-sm font-mono uppercase tracking-wider border border-teal-300 bg-teal-50/40 rounded-lg focus:outline-none focus:border-teal-700"
-                      />
-                    </label>
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <label className="block text-xs font-medium text-slate-700">
-                        {lang === 'fr' ? 'Votre nom' : 'الاسم'}
-                        <input
-                          value={tenantName}
-                          onChange={(e) => setTenantName(e.target.value)}
-                          placeholder={lang === 'fr' ? 'Nom & prénom' : 'الاسم الكامل'}
-                          className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
-                        />
-                      </label>
-                      <label className="block text-xs font-medium text-slate-700">
-                        {lang === 'fr' ? 'Téléphone' : 'الهاتف'}
-                        <input
-                          value={tenantPhone}
-                          onChange={(e) => setTenantPhone(e.target.value)}
-                          className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:border-teal-600"
-                        />
-                      </label>
+                {tenantMode === 'forgot' && forgotSent ? (
+                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3 text-xs text-emerald-900 leading-relaxed">
+                    <div className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">
+                          {lang === 'fr'
+                            ? `Demande enregistrée pour le Lot #${lotNumber}`
+                            : `تم تسجيل طلبك للشقة #${lotNumber}`}
+                        </p>
+                        <p className="mt-1">
+                          {lang === 'fr'
+                            ? 'L’administration a bien été prévenue et vous transmettra un nouveau mot de passe au contact indiqué (ou en main propre). Si vous avez déjà reçu une nouvelle clé d’accès, utilisez « Activer mon lot ».'
+                            : 'تم إبلاغ الإدارة وسترسل لك كلمة مرور جديدة عبر وسيلة الاتصال المسجّلة.'}
+                        </p>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTenantMode('login');
+                        setForgotSent(false);
+                        setForgotNote('');
+                      }}
+                      className="px-3.5 py-1.5 text-xs font-semibold text-emerald-900 bg-white border border-emerald-300 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                    >
+                      {lang === 'fr' ? 'Retour à la connexion' : 'العودة إلى تسجيل الدخول'}
+                    </button>
                   </div>
+                ) : (
+                  <>
+                    <label className="block text-xs font-medium text-slate-700">
+                      {lang === 'fr' ? 'Numéro de lot / voisin (1 à 40)' : 'رقم الشقة (1 إلى 40)'}
+                      <select
+                        value={lotNumber}
+                        onChange={(e) => setLotNumber(Number(e.target.value))}
+                        className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-teal-600 tabular-nums"
+                      >
+                        {Array.from({ length: 40 }, (_, i) => i + 1).map((n) => (
+                          <option key={n} value={n}>
+                            {lang === 'fr' ? `Lot #${n}` : `شقة #${n}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {tenantMode === 'forgot' ? (
+                      <div className="space-y-3">
+                        <label className="block text-xs font-medium text-slate-700">
+                          {lang === 'fr'
+                            ? 'Votre nom ou téléphone (pour vérification)'
+                            : 'اسمك أو رقم هاتفك (للتحقق)'}
+                          <input
+                            required
+                            minLength={3}
+                            maxLength={120}
+                            value={forgotContact}
+                            onChange={(e) => setForgotContact(e.target.value)}
+                            placeholder={lang === 'fr' ? 'Ex. Karim Benali — 0550 XX XX XX' : 'مثال: الاسم ورقم الهاتف'}
+                            className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                          />
+                        </label>
+                        <label className="block text-xs font-medium text-slate-700">
+                          {lang === 'fr' ? 'Message (optionnel)' : 'رسالة للإدارة (اختياري)'}
+                          <textarea
+                            rows={2}
+                            maxLength={300}
+                            value={forgotNote}
+                            onChange={(e) => setForgotNote(e.target.value)}
+                            placeholder={
+                              lang === 'fr'
+                                ? 'Ex. Mot de passe perdu, merci de me le renvoyer par SMS/WhatsApp.'
+                                : 'مثال: فقدت كلمة المرور، يرجى إرسالها لي.'
+                            }
+                            className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                          />
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
+                        >
+                          {busy
+                            ? '...'
+                            : lang === 'fr'
+                            ? 'Envoyer la demande à l’administration'
+                            : 'إرسال طلب استعادة كلمة المرور'}
+                        </button>
+                        <p className="text-[11px] text-slate-500 leading-relaxed">
+                          {lang === 'fr'
+                            ? 'Astuce : si l’administration vous a déjà remis une clé d’accès neuve, cliquez sur « Activer mon lot ».'
+                            : 'ملاحظة: إذا كنت تملك مفتاح دخول جديداً من الإدارة، استخدم تبويب « تفعيل حسابي ».'}
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        {tenantMode === 'register' && (
+                          <div className="space-y-3">
+                            <label className="block text-xs font-medium text-slate-700">
+                              {lang === 'fr'
+                                ? 'Clé d’accès remise par l’administration'
+                                : 'مفتاح الدخول المسلّم من الإدارة'}
+                              <input
+                                required
+                                value={tenantAccessKey}
+                                onChange={(e) => setTenantAccessKey(e.target.value.toUpperCase())}
+                                placeholder={`B54-${String(lotNumber).padStart(2, '0')}-XXXXXXXX`}
+                                dir="ltr"
+                                className="mt-1 w-full px-3 py-2.5 text-sm font-mono uppercase tracking-wider border border-teal-300 bg-teal-50/40 rounded-lg focus:outline-none focus:border-teal-700"
+                              />
+                            </label>
+                            <div className="grid sm:grid-cols-2 gap-3">
+                              <label className="block text-xs font-medium text-slate-700">
+                                {lang === 'fr' ? 'Votre nom' : 'الاسم'}
+                                <input
+                                  value={tenantName}
+                                  onChange={(e) => setTenantName(e.target.value)}
+                                  placeholder={lang === 'fr' ? 'Nom & prénom' : 'الاسم الكامل'}
+                                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                                />
+                              </label>
+                              <label className="block text-xs font-medium text-slate-700">
+                                {lang === 'fr' ? 'Téléphone' : 'الهاتف'}
+                                <input
+                                  value={tenantPhone}
+                                  onChange={(e) => setTenantPhone(e.target.value)}
+                                  className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:border-teal-600"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="tenant-password-input"
+                              className="text-xs font-medium text-slate-700"
+                            >
+                              {lang === 'fr' ? 'Mot de passe' : 'كلمة المرور'}
+                            </label>
+                            {tenantMode === 'login' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTenantMode('forgot');
+                                  setForgotSent(false);
+                                  setError(null);
+                                }}
+                                className="text-[11px] font-semibold text-[#0F766E] hover:underline cursor-pointer"
+                              >
+                                {lang === 'fr' ? 'Mot de passe oublié ?' : 'نسيت كلمة المرور؟'}
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            id="tenant-password-input"
+                            required
+                            type="password"
+                            minLength={tenantMode === 'register' ? 6 : 4}
+                            value={tenantPassword}
+                            onChange={(e) => setTenantPassword(e.target.value)}
+                            autoComplete={tenantMode === 'register' ? 'new-password' : 'current-password'}
+                            className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
+                        >
+                          {busy
+                            ? '...'
+                            : tenantMode === 'register'
+                            ? lang === 'fr' ? 'Créer mon accès Locataire' : 'إنشاء حساب الساكن'
+                            : lang === 'fr' ? 'Entrer dans mon espace' : 'الدخول إلى حسابي'}
+                        </button>
+                      </>
+                    )}
+                  </>
                 )}
-
-                <label className="block text-xs font-medium text-slate-700">
-                  {lang === 'fr' ? 'Mot de passe' : 'كلمة المرور'}
-                  <input
-                    required
-                    type="password"
-                    minLength={tenantMode === 'register' ? 6 : 4}
-                    value={tenantPassword}
-                    onChange={(e) => setTenantPassword(e.target.value)}
-                    autoComplete={tenantMode === 'register' ? 'new-password' : 'current-password'}
-                    className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
-                  />
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
-                >
-                  {busy
-                    ? '...'
-                    : tenantMode === 'register'
-                    ? lang === 'fr' ? 'Créer mon accès Locataire' : 'إنشاء حساب الساكن'
-                    : lang === 'fr' ? 'Entrer dans mon espace' : 'الدخول إلى حسابي'}
-                </button>
               </form>
             )}
 

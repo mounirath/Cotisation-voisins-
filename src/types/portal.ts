@@ -60,6 +60,15 @@ export interface TenantPasswordResult {
   createdAt?: string;
 }
 
+export interface PasswordResetRequest {
+  unitId: string;
+  lotNumber: number;
+  contact: string;
+  note: string;
+  status: 'pending';
+  createdAt: string;
+}
+
 export interface PortalUnit {
   unitId: string;
   lotNumber: number;
@@ -225,6 +234,7 @@ export interface PortalStateResponse {
   expenses: PortalExpense[];
   announcements: PortalAnnouncement[];
   auditLogs?: PortalAuditLog[];
+  passwordResetRequests?: PasswordResetRequest[];
   summary: PortalSummary;
   unreadInboxCount: number;
 }

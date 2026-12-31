@@ -151,6 +151,14 @@ export const api = {
           body: JSON.stringify({ lotNumber, password }),
         }),
 
+  requestPasswordReset: (payload: { lotNumber: number; contact: string; note?: string }) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.requestPasswordReset(payload)
+      : apiRequest<{ ok: boolean }>('/api/auth/tenant/forgot-password', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+
   getState: () =>
     backendMode === 'firebase'
       ? firebasePortalApi.getState()
@@ -220,6 +228,13 @@ export const api = {
             }),
           }
         ),
+
+  dismissPasswordReset: (lotNumber: number) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.dismissPasswordReset(lotNumber)
+      : apiRequest<{ ok: boolean }>(`/api/condo/password-resets/${lotNumber}`, {
+          method: 'DELETE',
+        }),
 
   generateAccessKey: (lotNumber: number) =>
     backendMode === 'firebase'

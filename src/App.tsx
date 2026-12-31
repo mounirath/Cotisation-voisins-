@@ -42,6 +42,7 @@ import {
   type GeneratedNeighborPassword,
   type InboxContact,
   type OnlineUser,
+  type PasswordResetRequest,
   type PortalAnnouncement,
   type PortalAuditLog,
   type PortalCampaign,
@@ -116,6 +117,7 @@ export default function App() {
   const [expenses, setExpenses] = useState<PortalExpense[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncement[]>([]);
   const [auditLogs, setAuditLogs] = useState<PortalAuditLog[]>([]);
+  const [passwordResetRequests, setPasswordResetRequests] = useState<PasswordResetRequest[]>([]);
   const [summary, setSummary] = useState<PortalSummary>({
     totalCollected: 0,
     totalSpent: 0,
@@ -272,6 +274,7 @@ export default function App() {
         setUnitStatuses(state.unitStatuses || []);
         setPayments(state.payments || []);
         setAuditLogs(state.auditLogs || []);
+        setPasswordResetRequests(state.passwordResetRequests || []);
       } else {
         setMyUnit(state.myUnit || null);
         setUnitStatuses(state.myStatuses || []);
@@ -419,6 +422,7 @@ export default function App() {
     setChatMessages([]);
     setInboxMessages([]);
     setOnlineUsers([]);
+    setPasswordResetRequests([]);
     setActiveTab('dashboard');
   };
 
@@ -468,7 +472,12 @@ export default function App() {
     ? [
         { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
         { id: 'neighbors', label: t.navNeighbors, icon: Users },
-        { id: 'passwords', label: lang === 'fr' ? 'Mots de passe' : 'كلمات المرور', icon: LockKeyhole },
+        {
+          id: 'passwords',
+          label: lang === 'fr' ? 'Mots de passe' : 'كلمات المرور',
+          icon: LockKeyhole,
+          count: passwordResetRequests.length || undefined,
+        },
         { id: 'campaigns', label: t.navCampaigns, icon: Wallet },
         { id: 'payments', label: t.navPayments, icon: Wallet, count: pendingPaymentsCount || undefined },
         { id: 'works', label: lang === 'fr' ? 'Dépenses & Travaux' : 'المصاريف والأشغال', icon: Wrench },
@@ -697,6 +706,25 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+
+                  {passwordResetRequests.length > 0 && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs sm:text-sm font-medium text-amber-950">
+                        {lang === 'fr'
+                          ? `${passwordResetRequests.length} voisin(s) ont demandé la récupération de leur mot de passe (Lot ${passwordResetRequests
+                              .map((r) => `#${r.lotNumber}`)
+                              .join(', ')}).`
+                          : `${passwordResetRequests.length} طلب(ات) لاستعادة كلمة المرور قيد الانتظار.`}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('passwords')}
+                        className="px-3.5 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer"
+                      >
+                        {lang === 'fr' ? 'Traiter maintenant' : 'معالجة الآن'}
+                      </button>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                     <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -1067,6 +1095,7 @@ export default function App() {
               {activeTab === 'passwords' && isAdmin && (
                 <NeighborPasswordsView
                   units={units}
+                  resetRequests={passwordResetRequests}
                   lang={lang}
                   generatedMap={sessionPasswords}
                   onRecordPasswords={recordSessionPasswords}

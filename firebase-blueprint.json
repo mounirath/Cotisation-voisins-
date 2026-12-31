@@ -211,6 +211,20 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["claimId", "uid", "email", "displayName", "phone", "requestedLotNumber", "unitId", "note", "status", "createdAt", "updatedAt"]
+    },
+    "PortalPasswordReset": {
+      "title": "PortalPasswordReset",
+      "description": "Demande de réinitialisation de mot de passe (Mot de passe oublié) soumise par un voisin pour traitement par l'administration.",
+      "type": "object",
+      "properties": {
+        "unitId": { "type": "string", "maxLength": 16, "pattern": "^lot_(0[1-9]|[1-3][0-9]|40)$" },
+        "lotNumber": { "type": "number" },
+        "contact": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["unitId", "lotNumber", "contact", "note", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -317,6 +331,10 @@
     "/portalKeyClaims/{keyHash}": {
       "schema": "PortalKeyClaim",
       "description": "Empreinte SHA-256 des clés d'accès à usage unique pour validation atomique."
+    },
+    "/portalPasswordResets/{unitId}": {
+      "schema": { "$ref": "#/entities/PortalPasswordReset" },
+      "description": "Demandes de mot de passe oublié par lot (#1-#40), création publique bornée (1 demande en attente par lot), lecture et suppression réservées à l'administration."
     }
   }
 }
