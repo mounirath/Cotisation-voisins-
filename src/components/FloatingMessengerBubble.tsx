@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell,
   BellOff,
@@ -289,9 +290,12 @@ export function FloatingMessengerBubble({
     onToggleSound?.();
   };
 
-  return (
+  const portalTarget = typeof document !== 'undefined' ? document.body : null;
+  if (!portalTarget) return null;
+
+  return createPortal(
     <>
-      <div className="fixed bottom-5 end-5 z-40 flex flex-col items-end gap-3 no-print">
+      <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 rtl:right-auto rtl:left-5 z-[60] flex flex-col items-end gap-3 no-print">
         {open && (
           <section
             aria-label={lang === 'fr' ? 'Bulle de discussion des voisins' : 'محادثة الجيران السريعة'}
@@ -752,18 +756,23 @@ export function FloatingMessengerBubble({
                 ? `Discussion des voisins (${onlineNeighborsCount} en ligne)`
                 : `محادثة الجيران (${onlineNeighborsCount} متصل)`
             }
-            className="relative h-14 w-14 rounded-full bg-[#0F766E] hover:bg-[#0D625B] text-white shadow-lg flex items-center justify-center transition-transform duration-150 hover:scale-105 cursor-pointer shrink-0"
+            className="relative h-14 min-w-[56px] px-4 sm:px-5 rounded-full bg-[#0F766E] hover:bg-[#0D625B] text-white shadow-xl ring-2 ring-white flex items-center justify-center gap-2 transition-transform duration-150 hover:scale-105 cursor-pointer shrink-0"
           >
-            {open ? <X className="w-6 h-6" /> : <MessageCircle className="w-6 h-6" />}
+            {open ? <X className="w-6 h-6 shrink-0" /> : <MessageCircle className="w-6 h-6 shrink-0" />}
+            {!open && (
+              <span className="hidden sm:inline text-sm font-semibold whitespace-nowrap">
+                {lang === 'fr' ? 'Discussion' : 'المحادثة'}
+              </span>
+            )}
 
             {!open && badgeCount > 0 && (
-              <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums border-2 border-white">
+              <span className="absolute -top-1.5 -end-1.5 min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-600 text-white text-[11px] font-bold flex items-center justify-center tabular-nums border-2 border-white">
                 {badgeCount > 9 ? '9+' : badgeCount}
               </span>
             )}
 
             {!open && badgeCount === 0 && onlineNeighborsCount > 0 && (
-              <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums border-2 border-white">
+              <span className="absolute -top-1.5 -end-1.5 min-w-[22px] h-[22px] px-1.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center tabular-nums border-2 border-white">
                 {onlineNeighborsCount}
               </span>
             )}
@@ -793,6 +802,7 @@ export function FloatingMessengerBubble({
           />
         </div>
       )}
-    </>
+    </>,
+    portalTarget
   );
 }

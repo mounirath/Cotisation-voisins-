@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Copy,
@@ -128,6 +129,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [messengerOpen, setMessengerOpen] = useState(false);
   const [messengerTab, setMessengerTab] = useState<'messages' | 'online'>('messages');
+  const [authChatHintOpen, setAuthChatHintOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
@@ -650,6 +652,51 @@ export default function App() {
           onAuthenticated={handleAuthenticated}
         />
         <OfflineIndicator lang={lang} />
+        {typeof document !== 'undefined' &&
+          createPortal(
+            <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 rtl:right-auto rtl:left-5 z-[60] flex flex-col items-end gap-2.5 no-print">
+              {authChatHintOpen && (
+                <div className="w-[290px] max-w-[calc(100vw-2.5rem)] bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-sm font-bold text-slate-900">
+                      {lang === 'fr' ? 'Discussion des voisins' : 'محادثة الجيران'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setAuthChatHintOpen(false)}
+                      aria-label={lang === 'fr' ? 'Fermer' : 'إغلاق'}
+                      className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {lang === 'fr'
+                      ? 'Connectez-vous avec votre numéro de lot ou votre compte administrateur pour ouvrir la discussion en direct, voir les voisins en ligne et recevoir les notifications.'
+                      : 'سجّل الدخول برقم الشقة أو بحساب الإدارة لفتح المحادثة المباشرة ومشاهدة الجيران المتصلين وتلقي الإشعارات.'}
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setAuthChatHintOpen((v) => !v)}
+                aria-label={lang === 'fr' ? 'Discussion des voisins' : 'محادثة الجيران'}
+                className="relative h-14 min-w-[56px] px-4 sm:px-5 rounded-full bg-[#0F766E] hover:bg-[#0D625B] text-white shadow-xl ring-2 ring-white flex items-center justify-center gap-2 transition-transform duration-150 hover:scale-105 cursor-pointer"
+              >
+                {authChatHintOpen ? (
+                  <X className="w-6 h-6 shrink-0" />
+                ) : (
+                  <MessageSquare className="w-6 h-6 shrink-0" />
+                )}
+                {!authChatHintOpen && (
+                  <span className="hidden sm:inline text-sm font-semibold whitespace-nowrap">
+                    {lang === 'fr' ? 'Discussion' : 'المحادثة'}
+                  </span>
+                )}
+              </button>
+            </div>,
+            document.body
+          )}
       </>
     );
   }
@@ -895,7 +942,7 @@ export default function App() {
 
         {/* Toast (offset above Messenger bubble) */}
         {toast && (
-          <div className="fixed bottom-24 end-5 z-50 bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-lg shadow-lg">
+          <div className="fixed bottom-24 right-5 rtl:right-auto rtl:left-5 z-[65] bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-lg shadow-lg">
             {toast}
           </div>
         )}
