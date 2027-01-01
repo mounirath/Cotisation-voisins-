@@ -68,6 +68,8 @@ import { AnnouncementsView } from './components/AnnouncementsView';
 import { ChatAndInboxView } from './components/ChatAndInboxView';
 import { CommunityFeedView } from './components/CommunityFeedView';
 import { FloatingMessengerBubble } from './components/FloatingMessengerBubble';
+import { NotificationsBell } from './components/NotificationsBell';
+import { useNotifications, type AppNotification } from './hooks/useNotifications';
 import { AdminCredentialsCard } from './components/AdminCredentialsCard';
 import { HeroPhotoCard } from './components/HeroPhotoCard';
 import { AccessKeysModal } from './components/AccessKeysModal';
@@ -128,6 +130,71 @@ export default function App() {
   const [messengerTab, setMessengerTab] = useState<'messages' | 'online'>('messages');
   const [toast, setToast] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(false);
+
+  const activeTabRef = useRef<NavTab>(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+  const messengerOpenRef = useRef<boolean>(messengerOpen);
+  useEffect(() => {
+    messengerOpenRef.current = messengerOpen;
+  }, [messengerOpen]);
+  const messengerTabRef = useRef<'messages' | 'online'>(messengerTab);
+  useEffect(() => {
+    messengerTabRef.current = messengerTab;
+  }, [messengerTab]);
+
+  const {
+    notifications,
+    unreadCount: unreadNotificationsCount,
+    permission: notificationPermission,
+    soundEnabled: notificationSoundEnabled,
+    requestPermission: requestNotificationPermission,
+    toggleSound: toggleNotificationSound,
+    pushNotification,
+    markRead: markNotificationRead,
+    markAllRead: markAllNotificationsRead,
+    markKindRead: markNotificationKindRead,
+    clearAll: clearAllNotifications,
+  } = useNotifications(user?.id);
+
+  const handleSelectNotification = useCallback(
+    (n: AppNotification) => {
+      markNotificationRead(n.id);
+      if (n.kind === 'chat') {
+        if (activeTabRef.current !== 'chat') {
+          setMessengerTab('messages');
+          setMessengerOpen(true);
+        }
+      } else if (n.kind === 'inbox') {
+        setActiveTab('inbox');
+      } else if (n.kind === 'announcement' || n.kind === 'social') {
+        setActiveTab('feed');
+      } else if (n.kind === 'cotisation') {
+        setActiveTab(user?.role === 'admin' ? 'payments' : 'dashboard');
+      }
+    },
+    [markNotificationRead, user?.role]
+  );
+
+  // Clear relevant unread notifications when opening chat or inbox
+  useEffect(() => {
+    if (activeTab === 'chat' || (messengerOpen && messengerTab === 'messages')) {
+      markNotificationKindRead('chat');
+    }
+    if (activeTab === 'inbox') {
+      markNotificationKindRead('inbox');
+    }
+  }, [activeTab, messengerOpen, messengerTab, markNotificationKindRead]);
+
+  // Show unread badge count in browser tab title
+  useEffect(() => {
+    const base = condoName || 'Résidence Bâtiment 54';
+    document.title =
+      unreadNotificationsCount > 0
+        ? `(${unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}) ${base}`
+        : base;
+  }, [unreadNotificationsCount, condoName]);
 
   // Condo state
   const [settings, setSettings] = useState<PortalSettings | null>(null);
@@ -330,7 +397,7 @@ export default function App() {
     void refreshState();
 
     const disconnect = createRealtimeSocket(token, {
-      onChatCreated: (msg) => {
+      onChatCreated: (msg, meta) => {
         setChatMessages((prev) => {
           const idx = prev.findIndex((m) => m.messageId === msg.messageId);
           if (idx >= 0) {
@@ -340,6 +407,26 @@ export default function App() {
           }
           return [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         });
+        const viewingChat =
+          document.visibilityState === 'visible' &&
+          (activeTabRef.current === 'chat' ||
+            (messengerOpenRef.current && messengerTabRef.current === 'messages'));
+        if (!meta?.silent && msg.senderId !== user.id && !viewingChat) {
+          const isFr = langRef.current === 'fr';
+          const body =
+            msg.text || (isFr ? 'Photo partagée dans la discussion' : 'صورة في المحادثة');
+          pushNotification({
+            id: `chat-${msg.messageId}`,
+            kind: 'chat',
+            title: isFr
+              ? `${msg.senderName} · Discussion`
+              : `${msg.senderName} · المحادثة`,
+            body,
+            createdAt: msg.createdAt,
+            senderName: msg.senderName,
+            targetId: msg.messageId,
+          });
+        }
       },
       onChatDeleted: (id) => {
         setChatMessages((prev) => prev.filter((m) => m.messageId !== id));
@@ -355,11 +442,23 @@ export default function App() {
           return [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         });
         if (!meta?.silent && msg.recipientId === user.id) {
+          const isFr = langRef.current === 'fr';
           showToast(
-            langRef.current === 'fr'
+            isFr
               ? `Nouveau message privé de ${msg.senderName}`
               : `رسالة خاصة جديدة من ${msg.senderName}`
           );
+          pushNotification({
+            id: `inbox-${msg.messageId}`,
+            kind: 'inbox',
+            title: isFr
+              ? `Message privé de ${msg.senderName}`
+              : `رسالة خاصة من ${msg.senderName}`,
+            body: msg.text || (isFr ? 'Nouveau message' : 'رسالة جديدة'),
+            createdAt: msg.createdAt,
+            senderName: msg.senderName,
+            targetId: msg.messageId,
+          });
         }
       },
       onInboxUpdated: (msg) => {
@@ -376,9 +475,21 @@ export default function App() {
         setAnnouncements((prev) =>
           prev.some((a) => a.announcementId === ann.announcementId) ? prev : [ann, ...prev]
         );
-        showToast(
-          langRef.current === 'fr' ? `Nouvelle annonce : ${ann.title}` : `إعلان جديد: ${ann.title}`
-        );
+        const isFr = langRef.current === 'fr';
+        if (ann.authorId !== user.id) {
+          showToast(
+            isFr ? `Nouvelle annonce : ${ann.title}` : `إعلان جديد: ${ann.title}`
+          );
+          pushNotification({
+            id: `ann-${ann.announcementId}`,
+            kind: 'announcement',
+            title: isFr ? `Nouvelle publication · ${ann.authorName}` : `منشور جديد · ${ann.authorName}`,
+            body: ann.title || ann.content,
+            createdAt: ann.createdAt,
+            senderName: ann.authorName,
+            targetId: ann.announcementId,
+          });
+        }
       },
       onCondoUpdated: () => {
         void refreshState();
@@ -395,7 +506,7 @@ export default function App() {
     });
 
     return disconnect;
-  }, [user, refreshState, showToast]);
+  }, [user, refreshState, showToast, pushNotification]);
 
   const activeCampaign = useMemo(
     () => campaigns.find((c) => c.status === 'active') || campaigns[0] || null,
@@ -581,9 +692,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#F4F6F8] text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-64 shrink-0 bg-white border-e border-slate-200 flex-col justify-between sticky top-0 h-screen">
-        <div className="overflow-y-auto clean-scroll">
-          <div className="h-16 px-4 border-b border-slate-200 flex items-center gap-2.5">
+      <aside className="hidden lg:flex w-64 shrink-0 bg-white border-e border-slate-200 flex-col justify-between sticky top-0 h-screen z-30">
+        <div className="h-16 px-4 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/assets/aistudio/1798732418279_74a01c28.png"
               alt={condoName}
@@ -593,7 +704,22 @@ export default function App() {
               {condoName}
             </span>
           </div>
+          <NotificationsBell
+            lang={lang}
+            notifications={notifications}
+            unreadCount={unreadNotificationsCount}
+            permission={notificationPermission}
+            soundEnabled={notificationSoundEnabled}
+            align="start"
+            onRequestPermission={requestNotificationPermission}
+            onToggleSound={toggleNotificationSound}
+            onSelect={handleSelectNotification}
+            onMarkAllRead={markAllNotificationsRead}
+            onClearAll={clearAllNotifications}
+          />
+        </div>
 
+        <div className="flex-1 overflow-y-auto clean-scroll">
           <nav className="p-3 space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -674,6 +800,19 @@ export default function App() {
             <span className="text-sm font-bold text-slate-900 truncate">{condoName}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <NotificationsBell
+              lang={lang}
+              notifications={notifications}
+              unreadCount={unreadNotificationsCount}
+              permission={notificationPermission}
+              soundEnabled={notificationSoundEnabled}
+              align="end"
+              onRequestPermission={requestNotificationPermission}
+              onToggleSound={toggleNotificationSound}
+              onSelect={handleSelectNotification}
+              onMarkAllRead={markAllNotificationsRead}
+              onClearAll={clearAllNotifications}
+            />
             <PWAInstallButton lang={lang} compact />
             <button
               type="button"
@@ -2405,6 +2544,10 @@ export default function App() {
           }}
           onOpenFullChat={() => setActiveTab('chat')}
           onOpenInbox={() => setActiveTab('inbox')}
+          notificationPermission={notificationPermission}
+          soundEnabled={notificationSoundEnabled}
+          onRequestNotifications={requestNotificationPermission}
+          onToggleSound={toggleNotificationSound}
         />
       )}
     </div>

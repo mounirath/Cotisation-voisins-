@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Image as ImageIcon,
   Inbox,
   Maximize2,
@@ -37,6 +39,10 @@ interface FloatingMessengerBubbleProps {
   onRefreshChat: () => Promise<void>;
   onOpenFullChat: () => void;
   onOpenInbox: () => void;
+  notificationPermission?: NotificationPermission | 'unsupported';
+  soundEnabled?: boolean;
+  onRequestNotifications?: () => Promise<NotificationPermission | 'unsupported'>;
+  onToggleSound?: () => void;
 }
 
 const QUICK_EMOJIS = [
@@ -102,6 +108,10 @@ export function FloatingMessengerBubble({
   onRefreshChat,
   onOpenFullChat,
   onOpenInbox,
+  notificationPermission = 'unsupported',
+  soundEnabled = true,
+  onRequestNotifications,
+  onToggleSound,
 }: FloatingMessengerBubbleProps) {
   const [tab, setTab] = useState<'messages' | 'online'>(initialTab);
   const [text, setText] = useState('');
@@ -114,6 +124,7 @@ export function FloatingMessengerBubble({
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [lastSeenMessageId, setLastSeenMessageId] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [livePreview, setLivePreview] = useState<PortalChatMessage | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -143,9 +154,13 @@ export function FloatingMessengerBubble({
   }, [open, initialTab]);
 
   // Track new messages arriving while the bubble is collapsed
+  const prevNewestIdRef = useRef<string | null>(null);
   useEffect(() => {
     const newest = sortedMessages[sortedMessages.length - 1];
     if (!newest) return;
+    const prevNewestId = prevNewestIdRef.current;
+    prevNewestIdRef.current = newest.messageId;
+
     if (lastSeenMessageId === null) {
       setLastSeenMessageId(newest.messageId);
       return;
@@ -153,6 +168,7 @@ export function FloatingMessengerBubble({
     if (open && tab === 'messages') {
       setLastSeenMessageId(newest.messageId);
       setUnreadChatCount(0);
+      setLivePreview(null);
       return;
     }
     const lastIdx = sortedMessages.findIndex((m) => m.messageId === lastSeenMessageId);
@@ -165,7 +181,22 @@ export function FloatingMessengerBubble({
         .filter((m) => m.senderId !== currentUser.id).length;
       setUnreadChatCount(newerFromOthers);
     }
+
+    if (
+      prevNewestId !== null &&
+      prevNewestId !== newest.messageId &&
+      newest.senderId !== currentUser.id
+    ) {
+      setLivePreview(newest);
+    }
   }, [sortedMessages, open, tab, lastSeenMessageId, currentUser.id]);
+
+  // Auto-hide incoming message preview pill after 6s
+  useEffect(() => {
+    if (!livePreview) return;
+    const timer = window.setTimeout(() => setLivePreview(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [livePreview]);
 
   // Auto-scroll to latest message when opened or new message arrives
   useEffect(() => {
@@ -248,7 +279,15 @@ export function FloatingMessengerBubble({
     }
   };
 
-  const badgeCount = unreadChatCount > 0 ? unreadChatCount : 0;
+  const badgeCount = unreadChatCount + unreadInboxCount;
+
+  const handleHeaderBellClick = () => {
+    if (notificationPermission === 'default' && onRequestNotifications) {
+      void onRequestNotifications();
+      return;
+    }
+    onToggleSound?.();
+  };
 
   return (
     <>
@@ -287,6 +326,33 @@ export function FloatingMessengerBubble({
               </div>
 
               <div className="flex items-center gap-0.5 shrink-0">
+                {(onRequestNotifications || onToggleSound) && (
+                  <button
+                    type="button"
+                    onClick={handleHeaderBellClick}
+                    title={
+                      notificationPermission === 'default'
+                        ? lang === 'fr'
+                          ? 'Activer les notifications'
+                          : 'تفعيل الإشعارات'
+                        : soundEnabled
+                        ? lang === 'fr'
+                          ? 'Notifications sonores actives (cliquer pour couper)'
+                          : 'صوت الإشعارات مفعل'
+                        : lang === 'fr'
+                        ? 'Notifications muettes (cliquer pour activer)'
+                        : 'صوت الإشعارات مكتوم'
+                    }
+                    aria-label={lang === 'fr' ? 'Notifications' : 'الإشعارات'}
+                    className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
+                  >
+                    {soundEnabled && notificationPermission !== 'denied' ? (
+                      <Bell className="w-3.5 h-3.5" />
+                    ) : (
+                      <BellOff className="w-3.5 h-3.5 opacity-80" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleRefresh()}
@@ -334,6 +400,11 @@ export function FloatingMessengerBubble({
               >
                 <MessageCircle className="w-3.5 h-3.5" />
                 <span>{lang === 'fr' ? 'Discussion' : 'المحادثة'}</span>
+                {unreadChatCount > 0 && (
+                  <span className="min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums leading-none">
+                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -637,32 +708,67 @@ export function FloatingMessengerBubble({
           </section>
         )}
 
-        {/* Collapsed / Toggle Bubble */}
-        <button
-          type="button"
-          onClick={() => onToggleOpen(!open)}
-          aria-label={lang === 'fr' ? 'Ouvrir la discussion des voisins' : 'فتح محادثة الجيران'}
-          title={
-            lang === 'fr'
-              ? `Discussion des voisins (${onlineNeighborsCount} en ligne)`
-              : `محادثة الجيران (${onlineNeighborsCount} متصل)`
-          }
-          className="relative h-14 w-14 rounded-full bg-[#0F766E] hover:bg-[#0D625B] text-white shadow-lg flex items-center justify-center transition-transform duration-150 hover:scale-105 cursor-pointer"
-        >
-          {open ? <X className="w-6 h-6" /> : <MessageCircle className="w-6 h-6" />}
-
-          {!open && badgeCount > 0 && (
-            <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums border-2 border-white">
-              {badgeCount > 9 ? '9+' : badgeCount}
-            </span>
+        {/* Collapsed / Toggle Bubble + Live Message Preview */}
+        <div className="flex items-end gap-2.5">
+          {!open && livePreview && (
+            <div className="max-w-[260px] bg-white border border-slate-200 rounded-2xl rounded-ee-sm shadow-xl p-2.5 flex items-start gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('messages');
+                  setLivePreview(null);
+                  onToggleOpen(true);
+                }}
+                className="flex-1 min-w-0 text-start cursor-pointer"
+              >
+                <p className="text-[11px] font-bold text-[#0F766E] truncate">
+                  {livePreview.senderName}
+                  {livePreview.lotNumber ? ` · #${livePreview.lotNumber}` : ''}
+                </p>
+                <p className="text-xs text-slate-700 line-clamp-2 leading-snug">
+                  {livePreview.text || (lang === 'fr' ? 'Photo partagée' : 'صورة مرفقة')}
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLivePreview(null)}
+                aria-label={lang === 'fr' ? 'Fermer' : 'إغلاق'}
+                className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
 
-          {!open && badgeCount === 0 && onlineNeighborsCount > 0 && (
-            <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums border-2 border-white">
-              {onlineNeighborsCount}
-            </span>
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLivePreview(null);
+              onToggleOpen(!open);
+            }}
+            aria-label={lang === 'fr' ? 'Ouvrir la discussion des voisins' : 'فتح محادثة الجيران'}
+            title={
+              lang === 'fr'
+                ? `Discussion des voisins (${onlineNeighborsCount} en ligne)`
+                : `محادثة الجيران (${onlineNeighborsCount} متصل)`
+            }
+            className="relative h-14 w-14 rounded-full bg-[#0F766E] hover:bg-[#0D625B] text-white shadow-lg flex items-center justify-center transition-transform duration-150 hover:scale-105 cursor-pointer shrink-0"
+          >
+            {open ? <X className="w-6 h-6" /> : <MessageCircle className="w-6 h-6" />}
+
+            {!open && badgeCount > 0 && (
+              <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums border-2 border-white">
+                {badgeCount > 9 ? '9+' : badgeCount}
+              </span>
+            )}
+
+            {!open && badgeCount === 0 && onlineNeighborsCount > 0 && (
+              <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums border-2 border-white">
+                {onlineNeighborsCount}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Image Lightbox */}

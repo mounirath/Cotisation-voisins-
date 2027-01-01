@@ -452,7 +452,7 @@ export const api = {
 };
 
 export interface WsEventHandlers {
-  onChatCreated?: (msg: PortalChatMessage) => void;
+  onChatCreated?: (msg: PortalChatMessage, meta?: { silent?: boolean }) => void;
   onChatDeleted?: (messageId: string) => void;
   onInboxCreated?: (msg: PortalInboxMessage, meta?: { silent?: boolean }) => void;
   onInboxUpdated?: (msg: PortalInboxMessage) => void;
@@ -490,11 +490,11 @@ export function createRealtimeSocket(token: string, handlers: WsEventHandlers) {
           announcement?: PortalAnnouncement;
         };
         if (data.type === 'chat:created' && data.message) {
-          handlers.onChatCreated?.(data.message as PortalChatMessage);
+          handlers.onChatCreated?.(data.message as PortalChatMessage, { silent: false });
         } else if (data.type === 'chat:deleted' && data.messageId) {
           handlers.onChatDeleted?.(data.messageId);
         } else if (data.type === 'inbox:created' && data.message) {
-          handlers.onInboxCreated?.(data.message as PortalInboxMessage);
+          handlers.onInboxCreated?.(data.message as PortalInboxMessage, { silent: false });
         } else if ((data.type === 'presence:update' || data.type === 'auth:ok') && Array.isArray(data.online)) {
           handlers.onPresence?.(data.online);
         } else if (data.type === 'announcement:created' && data.announcement) {

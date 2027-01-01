@@ -2061,7 +2061,7 @@ export const firebasePortalApi = {
   },
 
   subscribeRealtime: (handlers: {
-    onChatCreated?: (msg: PortalChatMessage) => void;
+    onChatCreated?: (msg: PortalChatMessage, meta?: { silent?: boolean }) => void;
     onChatDeleted?: (messageId: string) => void;
     onInboxCreated?: (msg: PortalInboxMessage, meta?: { silent?: boolean }) => void;
     onInboxUpdated?: (msg: PortalInboxMessage) => void;
@@ -2074,9 +2074,11 @@ export const firebasePortalApi = {
     const currentUser = activePortalUser;
     const myId = currentUser.id;
     const seenChat = new Set<string>();
+    let chatReady = false;
     const unsubChat = onSnapshot(
       query(collection(db, 'portalChat'), orderBy('createdAt', 'desc'), limit(150)),
       (snap) => {
+        const ready = chatReady;
         for (const change of snap.docChanges()) {
           const x = change.doc.data();
           const msg: PortalChatMessage = {
@@ -2090,13 +2092,17 @@ export const firebasePortalApi = {
             createdAt: tsToIso(x.createdAt),
           };
           if (change.type === 'added' || change.type === 'modified') {
+            const alreadySeen = seenChat.has(msg.messageId);
             seenChat.add(msg.messageId);
-            handlers.onChatCreated?.(msg);
+            handlers.onChatCreated?.(msg, {
+              silent: !ready || alreadySeen || change.type === 'modified',
+            });
           } else if (change.type === 'removed') {
             seenChat.delete(msg.messageId);
             handlers.onChatDeleted?.(msg.messageId);
           }
         }
+        chatReady = true;
       },
       (err) => {
         console.warn('Realtime chat listener error:', err);
