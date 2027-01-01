@@ -30,7 +30,7 @@ jobs:
           node-version: '22'
 
       - name: Installer les dépendances
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Vérifier TypeScript
         run: npm run lint
