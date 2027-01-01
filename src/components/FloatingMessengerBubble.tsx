@@ -126,9 +126,52 @@ export function FloatingMessengerBubble({
   const [lastSeenMessageId, setLastSeenMessageId] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [livePreview, setLivePreview] = useState<PortalChatMessage | null>(null);
+  const [dismissed, setDismissed] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  // Restore bubble automatically whenever explicitly opened by the app
+  useEffect(() => {
+    if (open) {
+      setDismissed(false);
+    }
+  }, [open]);
+
+  // Clear pending long-press timer on unmount
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleBubblePointerDown = () => {
+    longPressTriggeredRef.current = false;
+    clearLongPress();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      longPressTimerRef.current = null;
+      try {
+        navigator.vibrate?.(40);
+      } catch {
+        // Ignore vibrate failures
+      }
+      setLivePreview(null);
+      onToggleOpen(false);
+      setDismissed(true);
+    }, 600);
+  };
 
   const sortedMessages = useMemo(
     () => [...chatMessages].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')),
@@ -291,7 +334,7 @@ export function FloatingMessengerBubble({
   };
 
   const portalTarget = typeof document !== 'undefined' ? document.body : null;
-  if (!portalTarget) return null;
+  if (!portalTarget || (dismissed && !open)) return null;
 
   return createPortal(
     <>
@@ -746,17 +789,26 @@ export function FloatingMessengerBubble({
 
           <button
             type="button"
+            onPointerDown={handleBubblePointerDown}
+            onPointerUp={clearLongPress}
+            onPointerLeave={clearLongPress}
+            onPointerCancel={clearLongPress}
+            onContextMenu={(e) => e.preventDefault()}
             onClick={() => {
+              if (longPressTriggeredRef.current) {
+                longPressTriggeredRef.current = false;
+                return;
+              }
               setLivePreview(null);
               onToggleOpen(!open);
             }}
             aria-label={lang === 'fr' ? 'Ouvrir la discussion des voisins' : 'فتح محادثة الجيران'}
             title={
               lang === 'fr'
-                ? `Discussion des voisins (${onlineNeighborsCount} en ligne)`
-                : `محادثة الجيران (${onlineNeighborsCount} متصل)`
+                ? `Discussion des voisins (${onlineNeighborsCount} en ligne) · Appui long pour fermer`
+                : `محادثة الجيران (${onlineNeighborsCount} متصل) · اضغط مطولاً للإغلاق`
             }
-            className="relative h-14 min-w-[56px] px-4 sm:px-5 rounded-full bg-[#0F766E] hover:bg-[#0D625B] text-white shadow-xl ring-2 ring-white flex items-center justify-center gap-2 transition-transform duration-150 hover:scale-105 cursor-pointer shrink-0"
+            className="relative h-14 min-w-[56px] px-4 sm:px-5 rounded-full bg-[#0F766E] hover:bg-[#0D625B] active:scale-95 text-white shadow-xl ring-2 ring-white flex items-center justify-center gap-2 transition-transform duration-150 hover:scale-105 cursor-pointer shrink-0 select-none touch-none"
           >
             {open ? <X className="w-6 h-6 shrink-0" /> : <MessageCircle className="w-6 h-6 shrink-0" />}
             {!open && (

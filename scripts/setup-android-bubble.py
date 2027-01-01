@@ -40,10 +40,13 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -55,9 +58,13 @@ public class FloatingBubbleService extends Service {{
     private static final String CHANNEL_ID = "residence54_bubble";
     private static final int NOTIFICATION_ID = 5401;
 
+    private static final long LONG_PRESS_MS = 600L;
+
     private WindowManager windowManager;
     private View bubbleView;
     private WindowManager.LayoutParams layoutParams;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private Runnable longPressRunnable;
 
     @Override
     public IBinder onBind(Intent intent) {{
@@ -188,6 +195,7 @@ public class FloatingBubbleService extends Service {{
             private float touchX;
             private float touchY;
             private boolean moved;
+            private boolean longPressed;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {{
@@ -198,6 +206,18 @@ public class FloatingBubbleService extends Service {{
                         touchX = event.getRawX();
                         touchY = event.getRawY();
                         moved = false;
+                        longPressed = false;
+                        cancelLongPress();
+                        longPressRunnable = () -> {{
+                            if (!moved && bubbleView != null) {{
+                                longPressed = true;
+                                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                                removeBubble();
+                                stopForeground(true);
+                                stopSelf();
+                            }}
+                        }};
+                        handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
                         return true;
 
                     case MotionEvent.ACTION_MOVE:
@@ -205,15 +225,22 @@ public class FloatingBubbleService extends Service {{
                         float dy = event.getRawY() - touchY;
                         if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {{
                             moved = true;
+                            cancelLongPress();
                         }}
-                        layoutParams.x = startX + Math.round(dx);
-                        layoutParams.y = startY + Math.round(dy);
-                        if (windowManager != null && bubbleView != null) {{
-                            windowManager.updateViewLayout(bubbleView, layoutParams);
+                        if (!longPressed) {{
+                            layoutParams.x = startX + Math.round(dx);
+                            layoutParams.y = startY + Math.round(dy);
+                            if (windowManager != null && bubbleView != null) {{
+                                windowManager.updateViewLayout(bubbleView, layoutParams);
+                            }}
                         }}
                         return true;
 
                     case MotionEvent.ACTION_UP:
+                        cancelLongPress();
+                        if (longPressed) {{
+                            return true;
+                        }}
                         if (!moved) {{
                             Intent openIntent = new Intent(FloatingBubbleService.this, MainActivity.class);
                             openIntent.putExtra("open_chat", true);
@@ -236,6 +263,10 @@ public class FloatingBubbleService extends Service {{
                         }}
                         return true;
 
+                    case MotionEvent.ACTION_CANCEL:
+                        cancelLongPress();
+                        return true;
+
                     default:
                         return false;
                 }}
@@ -250,7 +281,15 @@ public class FloatingBubbleService extends Service {{
         }}
     }}
 
+    private void cancelLongPress() {{
+        if (longPressRunnable != null) {{
+            handler.removeCallbacks(longPressRunnable);
+            longPressRunnable = null;
+        }}
+    }}
+
     private void removeBubble() {{
+        cancelLongPress();
         if (windowManager != null && bubbleView != null) {{
             try {{
                 windowManager.removeView(bubbleView);
