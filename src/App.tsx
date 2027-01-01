@@ -2017,7 +2017,7 @@ export default function App() {
                     setChatMessages((prev) =>
                       prev.some((m) => m.messageId === msg.messageId)
                         ? prev
-                        : [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+                        : [...prev, msg].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
                     )
                   }
                   onChatDeleted={(id) =>
@@ -2027,7 +2027,7 @@ export default function App() {
                     setInboxMessages((prev) =>
                       prev.some((m) => m.messageId === msg.messageId)
                         ? prev
-                        : [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+                        : [...prev, msg].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
                     )
                   }
                   onInboxMarkedRead={(partnerId) =>
@@ -2039,6 +2039,11 @@ export default function App() {
                       )
                     )
                   }
+                  onOpenFloatingBubble={() => {
+                    setActiveTab('feed');
+                    setMessengerTab('messages');
+                    setMessengerOpen(true);
+                  }}
                   onRefreshInbox={async () => {
                     const res = await api.getInbox();
                     setInboxMessages(res.messages);

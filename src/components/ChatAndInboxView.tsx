@@ -5,6 +5,7 @@ import {
   Inbox,
   Languages,
   Link2,
+  MessageCircle,
   MessageSquare,
   RefreshCw,
   Send,
@@ -40,6 +41,7 @@ interface ChatAndInboxViewProps {
   onInboxMarkedRead: (partnerId: string) => void;
   onRefreshInbox?: () => Promise<void>;
   onRefreshChat?: () => Promise<void>;
+  onOpenFloatingBubble?: () => void;
 }
 
 function renderMessageText(text: string) {
@@ -342,6 +344,7 @@ export function ChatAndInboxView({
   onInboxMarkedRead,
   onRefreshInbox,
   onRefreshChat,
+  onOpenFloatingBubble,
 }: ChatAndInboxViewProps) {
   const [text, setText] = useState('');
   const [attachment, setAttachment] = useState<ChatAttachment | null>(null);
@@ -349,6 +352,7 @@ export function ChatAndInboxView({
   const [refreshing, setRefreshing] = useState(false);
   const [showOnlineList, setShowOnlineList] = useState(false);
   const [autoTranslateEnabled, setAutoTranslateEnabled] = useState(true);
+  const [, setBubbleTick] = useState(0);
   const [selectedContactId, setSelectedContactId] = useState<string>(
     currentUser.role === 'admin' ? (contacts[0]?.id || 'lot_01') : 'admin'
   );
@@ -356,6 +360,32 @@ export function ChatAndInboxView({
   const [sendError, setSendError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onFocus = () => setBubbleTick((n) => n + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  const androidBubbleBridge =
+    typeof window !== 'undefined'
+      ? (
+          window as unknown as {
+            ResidenceBubble?: {
+              isEnabled?: () => boolean;
+              canDrawOverlays?: () => boolean;
+              setEnabled?: (v: boolean) => void;
+              openOverlaySettings?: () => void;
+            };
+          }
+        ).ResidenceBubble
+      : undefined;
+  const androidBubbleNeedsPerm = Boolean(
+    androidBubbleBridge?.canDrawOverlays && !androidBubbleBridge.canDrawOverlays()
+  );
+  const androidBubbleActive = Boolean(
+    androidBubbleBridge && !androidBubbleNeedsPerm && androidBubbleBridge.isEnabled?.()
+  );
 
   const handleInsertEmoji = (emoji: string) => {
     const el = inputRef.current;
@@ -539,6 +569,56 @@ export function ChatAndInboxView({
                 <span>{autoTranslateEnabled ? 'الترجمة: مفعّلة' : 'الترجمة: متوقفة'}</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                const bridge = (
+                  window as unknown as {
+                    ResidenceBubble?: {
+                      isEnabled?: () => boolean;
+                      canDrawOverlays?: () => boolean;
+                      setEnabled?: (v: boolean) => void;
+                      openOverlaySettings?: () => void;
+                    };
+                  }
+                ).ResidenceBubble;
+                if (bridge) {
+                  if (bridge.canDrawOverlays && !bridge.canDrawOverlays()) {
+                    bridge.openOverlaySettings?.();
+                    return;
+                  }
+                  const next = !(bridge.isEnabled?.() ?? false);
+                  bridge.setEnabled?.(next);
+                  setBubbleTick((n) => n + 1);
+                  return;
+                }
+                onOpenFloatingBubble?.();
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                androidBubbleActive
+                  ? 'bg-[#0F766E] text-white border-[#0F766E] hover:bg-[#0D625B]'
+                  : 'bg-teal-50 text-[#0F766E] border-teal-200 hover:bg-teal-100'
+              }`}
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {androidBubbleBridge
+                  ? androidBubbleNeedsPerm
+                    ? lang === 'fr'
+                      ? 'Autoriser la bulle flottante'
+                      : 'السماح بالفقاعة العائمة'
+                    : androidBubbleActive
+                    ? lang === 'fr'
+                      ? 'Bulle flottante activée'
+                      : 'الفقاعة العائمة مفعّلة'
+                    : lang === 'fr'
+                    ? 'Activer la bulle flottante'
+                    : 'تفعيل الفقاعة العائمة'
+                  : lang === 'fr'
+                  ? 'Ouvrir la bulle flottante'
+                  : 'فتح الفقاعة العائمة'}
+              </span>
+            </button>
             {onRefreshChat && (
               <button
                 type="button"
