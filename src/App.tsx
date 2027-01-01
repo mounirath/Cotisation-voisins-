@@ -122,7 +122,7 @@ export default function App() {
   const [adminUsername, setAdminUsername] = useState('admin54');
   const [envOverrideActive, setEnvOverrideActive] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavTab>('feed');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [messengerOpen, setMessengerOpen] = useState(false);
   const [messengerTab, setMessengerTab] = useState<'messages' | 'online'>('messages');
@@ -483,7 +483,7 @@ export default function App() {
     setSessionToken(token);
     setAdminSetupRequired(false);
     setUser(nextUser);
-    setActiveTab('dashboard');
+    setActiveTab('feed');
   };
 
   const handleLogout = () => {
@@ -497,7 +497,7 @@ export default function App() {
     setComments([]);
     setPasswordResetRequests([]);
     setMessengerOpen(false);
-    setActiveTab('dashboard');
+    setActiveTab('feed');
   };
 
   const openUnitDrawer = (u: PortalUnit) => {
@@ -799,6 +799,20 @@ export default function App() {
                   onTogglePinPost={async (ann) => {
                     await api.updateAnnouncement(ann.announcementId, { pinned: !ann.pinned });
                     await refreshState();
+                  }}
+                  onToggleHidePost={async (ann) => {
+                    const nextHidden = !ann.hidden;
+                    await api.updateAnnouncement(ann.announcementId, { hidden: nextHidden });
+                    await refreshState();
+                    showToast(
+                      nextHidden
+                        ? lang === 'fr'
+                          ? 'Publication masquée aux voisins.'
+                          : 'تم إخفاء المنشور عن الجيران.'
+                        : lang === 'fr'
+                        ? 'Publication réaffichée aux voisins.'
+                        : 'تم إظهار المنشور للجيران.'
+                    );
                   }}
                   onDeletePost={async (id) => {
                     await api.deleteAnnouncement(id);

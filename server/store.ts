@@ -116,6 +116,11 @@ export interface ServerAnnouncement {
   linkUrl: string;
   imageUrl: string;
   authorName: string;
+  authorId?: string;
+  authorRole?: 'admin' | 'tenant';
+  lotNumber?: number;
+  hidden?: boolean;
+  expiresAt?: string;
   createdAt: string;
   updatedAt: string;
 }

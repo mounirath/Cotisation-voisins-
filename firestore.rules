@@ -93,6 +93,14 @@ service cloud.firestore {
       return u is string && u.size() <= 500 && (u == '' || u.matches('^https://.*'));
     }
 
+    function isValidOptionalImageUrl(u) {
+      return u is string && (
+        u == '' ||
+        (u.size() <= 500 && u.matches('^https://.*')) ||
+        (u.size() <= 240000 && u.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+      );
+    }
+
     function isValidOptionalAttachment(att) {
       return att == null || (
         att is map
@@ -451,15 +459,20 @@ service cloud.firestore {
 
     function isValidPortalAnnouncement(d) {
       return d.keys().hasAll(['announcementId', 'title', 'content', 'category', 'pinned', 'linkUrl', 'imageUrl', 'authorName', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['announcementId', 'title', 'content', 'category', 'pinned', 'linkUrl', 'imageUrl', 'authorName', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['announcementId', 'title', 'content', 'category', 'pinned', 'linkUrl', 'imageUrl', 'authorName', 'authorId', 'authorRole', 'lotNumber', 'hidden', 'expiresAt', 'createdAt', 'updatedAt'])
         && isValidId(d.announcementId)
         && d.title is string && d.title.size() >= 1 && d.title.size() <= 180
         && d.content is string && d.content.size() >= 1 && d.content.size() <= 2000
         && d.category is string && d.category in ['travaux', 'reunion', 'securite', 'entretien', 'information']
         && d.pinned is bool
         && isValidOptionalUrl(d.linkUrl)
-        && isValidOptionalUrl(d.imageUrl)
+        && isValidOptionalImageUrl(d.imageUrl)
         && d.authorName is string && d.authorName.size() >= 1 && d.authorName.size() <= 120
+        && (!('authorId' in d) || d.authorId == 'admin' || isValidUnitId(d.authorId))
+        && (!('authorRole' in d) || (d.authorRole is string && d.authorRole in ['admin', 'tenant']))
+        && (!('lotNumber' in d) || (d.lotNumber is number && d.lotNumber >= 0 && d.lotNumber <= 40))
+        && (!('hidden' in d) || d.hidden is bool)
+        && (!('expiresAt' in d) || (d.expiresAt is string && d.expiresAt.size() <= 40))
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -912,9 +925,29 @@ service cloud.firestore {
     match /portalAnnouncements/{announcementId} {
       allow get: if isValidId(announcementId) && isPortalMember();
       allow list: if isPortalMember();
-      allow create: if isValidId(announcementId) && isValidPortalAnnouncement(incoming()) && incoming().announcementId == announcementId && incoming().createdAt == request.time && incoming().updatedAt == request.time && isPortalAdmin();
-      allow update: if isValidId(announcementId) && isValidPortalAnnouncement(incoming()) && incoming().announcementId == existing().announcementId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && isPortalAdmin();
-      allow delete: if isValidId(announcementId) && isPortalAdmin();
+      allow create: if isValidId(announcementId)
+        && isPortalMember()
+        && isValidPortalAnnouncement(incoming())
+        && incoming().announcementId == announcementId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isPortalAdmin() || (
+            incoming().authorId == portalActorId()
+            && incoming().authorRole == 'tenant'
+            && incoming().pinned == false
+            && (!('hidden' in incoming()) || incoming().hidden == false)
+          )
+        );
+      allow update: if isValidId(announcementId)
+        && isValidPortalAnnouncement(incoming())
+        && incoming().announcementId == existing().announcementId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isPortalAdmin();
+      allow delete: if isValidId(announcementId)
+        && isPortalMember()
+        && (isPortalAdmin() || (('authorId' in existing()) && existing().authorId == portalActorId()));
     }
 
     match /portalChat/{messageId} {

@@ -310,7 +310,7 @@
     },
     "/portalAnnouncements/{announcementId}": {
       "schema": "PortalAnnouncement",
-      "description": "Annonces pour les habitants."
+      "description": "Publications et annonces du fil d'actualité (voisins + administration, photos compressées, masquage admin, expiration auto 30 jours)."
     },
     "/portalChat/{messageId}": {
       "schema": "PortalChat",

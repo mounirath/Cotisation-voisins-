@@ -10,10 +10,11 @@ import {
   X,
 } from 'lucide-react';
 import { formatDate } from '../i18n/translations';
-import { api, getBackendMode } from '../services/apiClient';
+import { api } from '../services/apiClient';
 import type { LangCode } from '../types/condo';
 import {
   ANNOUNCEMENT_LABELS,
+  getPostExpiryInfo,
   safeRenderUrl,
   type AnnouncementCategory,
   type PortalAnnouncement,
@@ -61,8 +62,6 @@ export function AnnouncementsView({
   const [listError, setListError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  const isFirebase = getBackendMode() === 'firebase';
 
   const sorted = [...announcements].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -212,6 +211,12 @@ export function AnnouncementsView({
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>{ann.authorName}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums text-slate-400">
+                    {lang === 'fr'
+                      ? `${getPostExpiryInfo(ann).daysLeft} j restant${getPostExpiryInfo(ann).daysLeft > 1 ? 's' : ''}`
+                      : `متبقي ${getPostExpiryInfo(ann).daysLeft} ي`}
+                  </span>
                 </div>
 
                 {canManage && (
@@ -485,7 +490,6 @@ export function AnnouncementsView({
                     className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
                   />
                 </label>
-                {!isFirebase && (
                   <div className="flex items-center gap-3">
                     <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
                       <ImageIcon className="w-4 h-4" />
@@ -496,7 +500,7 @@ export function AnnouncementsView({
                       </span>
                       <input
                         type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        accept="image/*"
                         className="hidden"
                         onChange={(e) => void handleImagePick(e.target.files?.[0])}
                       />
@@ -507,7 +511,6 @@ export function AnnouncementsView({
                       </span>
                     )}
                   </div>
-                )}
                 {imageUrl && safeRenderUrl(imageUrl) && (
                   <div className="relative inline-block">
                     <img

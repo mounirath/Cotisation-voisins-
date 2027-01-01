@@ -165,6 +165,32 @@ export interface PortalComment {
   createdAt: string;
 }
 
+export const POST_TTL_DAYS = 30;
+export const POST_TTL_MS = POST_TTL_DAYS * 24 * 60 * 60 * 1000;
+
+export function computePostExpiresAt(createdAtIso?: string): string {
+  const base = createdAtIso ? new Date(createdAtIso).getTime() : Date.now();
+  const safeBase = Number.isNaN(base) ? Date.now() : base;
+  return new Date(safeBase + POST_TTL_MS).toISOString();
+}
+
+export function getPostExpiryInfo(ann: { createdAt: string; expiresAt?: string }): {
+  expired: boolean;
+  daysLeft: number;
+  expiresAtIso: string;
+} {
+  const expiresAtIso = ann.expiresAt || computePostExpiresAt(ann.createdAt);
+  const diffMs = new Date(expiresAtIso).getTime() - Date.now();
+  if (Number.isNaN(diffMs)) {
+    return { expired: false, daysLeft: POST_TTL_DAYS, expiresAtIso };
+  }
+  return {
+    expired: diffMs <= 0,
+    daysLeft: Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000))),
+    expiresAtIso,
+  };
+}
+
 export interface PortalAnnouncement {
   announcementId: string;
   title: string;
@@ -174,6 +200,11 @@ export interface PortalAnnouncement {
   linkUrl: string;
   imageUrl: string;
   authorName: string;
+  authorId?: string;
+  authorRole?: 'admin' | 'tenant';
+  lotNumber?: number;
+  hidden?: boolean;
+  expiresAt?: string;
   createdAt: string;
   updatedAt: string;
 }

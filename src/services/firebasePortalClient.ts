@@ -33,29 +33,31 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db } from '../lib/firebase';
 import { compressImageToDataUrl } from '../utils/imageCompress';
 import type { CurrencyCode, ExpenseCategory, PaymentUnitStatus } from '../types/condo';
-import type {
-  AnnouncementCategory,
-  ChatAttachment,
-  ExpenseKind,
-  InboxContact,
-  OnlineUser,
-  PasswordResetRequest,
-  PlannedStatus,
-  PortalAnnouncement,
-  PortalAuditLog,
-  PortalCampaign,
-  PortalChatMessage,
-  PortalComment,
-  PortalExpense,
-  PortalInboxMessage,
-  PortalPayment,
-  PortalReaction,
-  PortalSettings,
-  PortalStateResponse,
-  PortalUnit,
-  PortalUnitStatus,
-  PortalUser,
-  ReactionType,
+import {
+  computePostExpiresAt,
+  getPostExpiryInfo,
+  type AnnouncementCategory,
+  type ChatAttachment,
+  type ExpenseKind,
+  type InboxContact,
+  type OnlineUser,
+  type PasswordResetRequest,
+  type PlannedStatus,
+  type PortalAnnouncement,
+  type PortalAuditLog,
+  type PortalCampaign,
+  type PortalChatMessage,
+  type PortalComment,
+  type PortalExpense,
+  type PortalInboxMessage,
+  type PortalPayment,
+  type PortalReaction,
+  type PortalSettings,
+  type PortalStateResponse,
+  type PortalUnit,
+  type PortalUnitStatus,
+  type PortalUser,
+  type ReactionType,
 } from '../types/portal';
 
 const ADMIN_EMAIL = 'admin54@copro54.app';
@@ -221,6 +223,14 @@ function safeHttpsUrl(raw?: string | null): string {
 }
 
 const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizePostImageUrl(raw?: string | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 240_000 && SAFE_IMAGE_DATA_URL_RE.test(trimmed)) return trimmed;
+  return safeHttpsUrl(trimmed);
+}
 
 function sanitizeAttachment(att?: ChatAttachment | null): ChatAttachment | null {
   if (!att || !att.url) return null;
@@ -742,8 +752,9 @@ export const firebasePortalApi = {
       };
     });
 
-    const announcements: PortalAnnouncement[] = annSnap.docs.map((d) => {
+    const rawAnnouncements: PortalAnnouncement[] = annSnap.docs.map((d) => {
       const x = d.data();
+      const createdAt = tsToIso(x.createdAt);
       return {
         announcementId: String(x.announcementId),
         title: String(x.title),
@@ -753,9 +764,27 @@ export const firebasePortalApi = {
         linkUrl: String(x.linkUrl || ''),
         imageUrl: String(x.imageUrl || ''),
         authorName: String(x.authorName || 'Administration'),
-        createdAt: tsToIso(x.createdAt),
+        authorId: x.authorId ? String(x.authorId) : undefined,
+        authorRole: x.authorRole === 'tenant' ? 'tenant' : x.authorRole === 'admin' ? 'admin' : undefined,
+        lotNumber: x.lotNumber !== undefined ? Number(x.lotNumber) : undefined,
+        hidden: Boolean(x.hidden),
+        expiresAt: x.expiresAt ? String(x.expiresAt) : computePostExpiresAt(createdAt),
+        createdAt,
         updatedAt: tsToIso(x.updatedAt),
       };
+    });
+
+    // 30-day automatic expiration purge (admin deletes from Firestore; everyone filters immediately)
+    const expiredPosts = rawAnnouncements.filter((a) => getPostExpiryInfo(a).expired);
+    if (isAdmin && expiredPosts.length > 0) {
+      for (const exp of expiredPosts) {
+        void deleteDoc(doc(db, 'portalAnnouncements', exp.announcementId)).catch(() => {});
+      }
+    }
+    const announcements = rawAnnouncements.filter((a) => {
+      if (getPostExpiryInfo(a).expired) return false;
+      if (!isAdmin && a.hidden) return false;
+      return true;
     });
 
     const totalSpent = expenses
@@ -1676,30 +1705,43 @@ export const firebasePortalApi = {
   },
 
   createAnnouncement: async (payload: Partial<PortalAnnouncement>) => {
+    if (!activePortalUser) throw new Error('Non authentifié.');
+    const isAdmin = activePortalUser.role === 'admin';
     const allowedCategories: AnnouncementCategory[] = ['travaux', 'reunion', 'securite', 'entretien', 'information'];
-    const title = String(payload.title || '').trim().slice(0, 180);
-    const content = String(payload.content || '').trim().slice(0, 2000);
-    if (!title || !content) throw new Error('Titre et contenu requis.');
+    const rawContent = String(payload.content || '').trim().slice(0, 2000);
+    const rawTitle = String(payload.title || '').trim().slice(0, 180);
+    const imageUrl = sanitizePostImageUrl(payload.imageUrl);
+    const content = rawContent || (imageUrl ? 'Photo partagée' : '');
+    const title = rawTitle || (content ? content.slice(0, 80) : '');
+    if (!title || !content) throw new Error('Texte ou photo requis.');
     const category = allowedCategories.includes(payload.category as AnnouncementCategory)
       ? (payload.category as AnnouncementCategory)
       : 'information';
     const announcementId = createId('ann');
+    const nowIso = new Date().toISOString();
+    const expiresAt = computePostExpiresAt(nowIso);
     const data = {
       announcementId,
       title,
       content,
       category,
-      pinned: Boolean(payload.pinned),
+      pinned: isAdmin ? Boolean(payload.pinned) : false,
       linkUrl: safeHttpsUrl(payload.linkUrl),
-      imageUrl: safeHttpsUrl(payload.imageUrl),
-      authorName: String(activePortalUser?.name || 'Administration').slice(0, 120),
+      imageUrl,
+      authorName: String(activePortalUser.name || (isAdmin ? 'Administration' : `Voisin Lot #${activePortalUser.lotNumber}`)).slice(0, 120),
+      authorId: activePortalUser.id,
+      authorRole: activePortalUser.role,
+      lotNumber: isAdmin ? 0 : Number(activePortalUser.lotNumber || 0),
+      hidden: false,
+      expiresAt,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
     await setDoc(doc(db, 'portalAnnouncements', announcementId), data);
-    await addAudit('create_announcement', 'announcement', announcementId, `Annonce : ${data.title}`);
-    const iso = new Date().toISOString();
-    return { ...data, createdAt: iso, updatedAt: iso } as PortalAnnouncement;
+    if (isAdmin) {
+      await addAudit('create_announcement', 'announcement', announcementId, `Publication : ${data.title}`);
+    }
+    return { ...data, createdAt: nowIso, updatedAt: nowIso } as PortalAnnouncement;
   },
 
   updateAnnouncement: async (id: string, patch: Partial<PortalAnnouncement>) => {
@@ -1713,29 +1755,42 @@ export const firebasePortalApi = {
     if (!title || !content) throw new Error('Titre et contenu requis.');
     const candidateCategory = (patch.category ?? curr.category ?? 'information') as AnnouncementCategory;
     const category = allowedCategories.includes(candidateCategory) ? candidateCategory : 'information';
-    const next = {
+    const next: Record<string, unknown> = {
       announcementId: id,
       title,
       content,
       category,
       pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : Boolean(curr.pinned),
       linkUrl: patch.linkUrl !== undefined ? safeHttpsUrl(patch.linkUrl) : String(curr.linkUrl || ''),
-      imageUrl: patch.imageUrl !== undefined ? safeHttpsUrl(patch.imageUrl) : String(curr.imageUrl || ''),
+      imageUrl: patch.imageUrl !== undefined ? sanitizePostImageUrl(patch.imageUrl) : String(curr.imageUrl || ''),
       authorName: String(curr.authorName || 'Administration').slice(0, 120),
+      hidden: patch.hidden !== undefined ? Boolean(patch.hidden) : Boolean(curr.hidden),
+      expiresAt: curr.expiresAt ? String(curr.expiresAt) : computePostExpiresAt(tsToIso(curr.createdAt)),
       createdAt: curr.createdAt,
       updatedAt: serverTimestamp(),
     };
+    if (curr.authorId) next.authorId = String(curr.authorId);
+    if (curr.authorRole === 'admin' || curr.authorRole === 'tenant') next.authorRole = curr.authorRole;
+    if (curr.lotNumber !== undefined) next.lotNumber = Number(curr.lotNumber);
     await setDoc(ref, next);
-    await addAudit('update_announcement', 'announcement', id, `Annonce modifiée : ${next.title}`);
+    await addAudit(
+      patch.hidden !== undefined ? (next.hidden ? 'hide_announcement' : 'show_announcement') : 'update_announcement',
+      'announcement',
+      id,
+      `${patch.hidden !== undefined ? (next.hidden ? 'Publication masquée' : 'Publication réaffichée') : 'Annonce modifiée'} : ${next.title}`
+    );
     return { ...next, createdAt: tsToIso(curr.createdAt), updatedAt: new Date().toISOString() } as PortalAnnouncement;
   },
 
   deleteAnnouncement: async (id: string) => {
+    const isAdmin = activePortalUser?.role === 'admin';
     const ref = doc(db, 'portalAnnouncements', id);
     const snap = await getDoc(ref);
     const title = snap.exists() ? String(snap.data().title || id) : id;
     await deleteDoc(ref);
-    await addAudit('delete_announcement', 'announcement', id, `Annonce supprimée : ${title}`);
+    if (isAdmin) {
+      await addAudit('delete_announcement', 'announcement', id, `Publication supprimée : ${title}`);
+    }
     return { ok: true };
   },
 
@@ -2131,7 +2186,8 @@ export const firebasePortalApi = {
         for (const change of snap.docChanges()) {
           if (change.type === 'added') {
             const x = change.doc.data();
-            handlers.onAnnouncement?.({
+            const createdAt = tsToIso(x.createdAt);
+            const ann: PortalAnnouncement = {
               announcementId: String(x.announcementId),
               title: String(x.title),
               content: String(x.content || ''),
@@ -2140,9 +2196,17 @@ export const firebasePortalApi = {
               linkUrl: String(x.linkUrl || ''),
               imageUrl: String(x.imageUrl || ''),
               authorName: String(x.authorName || 'Administration'),
-              createdAt: tsToIso(x.createdAt),
+              authorId: x.authorId ? String(x.authorId) : undefined,
+              authorRole: x.authorRole === 'tenant' ? 'tenant' : x.authorRole === 'admin' ? 'admin' : undefined,
+              lotNumber: x.lotNumber !== undefined ? Number(x.lotNumber) : undefined,
+              hidden: Boolean(x.hidden),
+              expiresAt: x.expiresAt ? String(x.expiresAt) : computePostExpiresAt(createdAt),
+              createdAt,
               updatedAt: tsToIso(x.updatedAt),
-            });
+            };
+            if (getPostExpiryInfo(ann).expired) continue;
+            if (currentUser.role !== 'admin' && ann.hidden) continue;
+            handlers.onAnnouncement?.(ann);
           } else {
             handlers.onCondoUpdated?.();
           }

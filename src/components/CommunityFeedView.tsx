@@ -1,8 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
   Image as ImageIcon,
   Inbox,
+  Link2,
   Megaphone,
   MessageCircle,
   MessageSquare,
@@ -22,11 +26,13 @@ import {
   X,
 } from 'lucide-react';
 import { formatDate, formatMoney } from '../i18n/translations';
-import { api, getBackendMode } from '../services/apiClient';
+import { api } from '../services/apiClient';
 import { copyToClipboard } from '../utils/clipboard';
 import type { CurrencyCode, LangCode } from '../types/condo';
 import {
   ANNOUNCEMENT_LABELS,
+  POST_TTL_DAYS,
+  getPostExpiryInfo,
   safeRenderUrl,
   type AnnouncementCategory,
   type OnlineUser,
@@ -64,6 +70,7 @@ interface CommunityFeedViewProps {
   onCreatePost: (payload: Partial<PortalAnnouncement>) => Promise<void>;
   onUpdatePost: (id: string, payload: Partial<PortalAnnouncement>) => Promise<void>;
   onTogglePinPost: (ann: PortalAnnouncement) => Promise<void>;
+  onToggleHidePost: (ann: PortalAnnouncement) => Promise<void>;
   onDeletePost: (id: string) => Promise<void>;
   onReact: (announcementId: string, type: ReactionType | null) => Promise<void>;
   onAddComment: (announcementId: string, text: string) => Promise<void>;
@@ -150,6 +157,7 @@ export function CommunityFeedView({
   onCreatePost,
   onUpdatePost,
   onTogglePinPost,
+  onToggleHidePost,
   onDeletePost,
   onReact,
   onAddComment,
@@ -165,7 +173,19 @@ export function CommunityFeedView({
   onNotify,
 }: CommunityFeedViewProps) {
   const isAdmin = currentUser.role === 'admin';
-  const isFirebase = getBackendMode() === 'firebase';
+
+  // Inline Facebook-style composer at the top of the feed (available to ALL neighbors + admin)
+  const [composerTitle, setComposerTitle] = useState('');
+  const [composerText, setComposerText] = useState('');
+  const [composerCategory, setComposerCategory] = useState<AnnouncementCategory>('information');
+  const [composerPinned, setComposerPinned] = useState(false);
+  const [composerLink, setComposerLink] = useState('');
+  const [composerShowLink, setComposerShowLink] = useState(false);
+  const [composerImage, setComposerImage] = useState('');
+  const [composerUploading, setComposerUploading] = useState(false);
+  const [composerSaving, setComposerSaving] = useState(false);
+  const [composerError, setComposerError] = useState<string | null>(null);
+  const [composerExpanded, setComposerExpanded] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | AnnouncementCategory>('all');
@@ -220,6 +240,8 @@ export function CommunityFeedView({
   const filteredPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const base = announcements.filter((a) => {
+      if (getPostExpiryInfo(a).expired) return false;
+      if (!isAdmin && a.hidden) return false;
       if (categoryFilter !== 'all' && a.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -232,7 +254,7 @@ export function CommunityFeedView({
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       return b.createdAt.localeCompare(a.createdAt);
     });
-  }, [announcements, categoryFilter, searchQuery]);
+  }, [announcements, categoryFilter, searchQuery, isAdmin]);
 
   const pinnedPosts = useMemo(
     () => announcements.filter((a) => a.pinned).slice(0, 3),
@@ -317,6 +339,93 @@ export function CommunityFeedView({
           : lang === 'fr'
           ? 'Impossible de supprimer cette publication.'
           : 'تعذر حذف هذا المنشور.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleComposerImagePick = async (file: File | undefined) => {
+    if (!file) return;
+    setComposerUploading(true);
+    setComposerError(null);
+    setComposerExpanded(true);
+    try {
+      const res = await api.uploadImage(file);
+      setComposerImage(res.url);
+    } catch (err) {
+      setComposerError(err instanceof Error ? err.message : 'Erreur upload image');
+    } finally {
+      setComposerUploading(false);
+    }
+  };
+
+  const handleComposerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setComposerError(null);
+    const cleanText = composerText.trim();
+    const cleanTitle = composerTitle.trim();
+    const cleanImg = composerImage.trim();
+    const cleanLink = composerLink.trim();
+    if (!cleanText && !cleanImg) {
+      setComposerError(
+        lang === 'fr'
+          ? 'Écrivez un message ou ajoutez une photo.'
+          : 'اكتب نصاً أو أرفق صورة.'
+      );
+      return;
+    }
+    if (cleanLink && !safeRenderUrl(cleanLink)) {
+      setComposerError(
+        lang === 'fr'
+          ? 'Lien invalide (utilisez https://...).'
+          : 'الرابط غير صحيح (يجب أن يبدأ بـ https://).'
+      );
+      return;
+    }
+    setComposerSaving(true);
+    try {
+      await onCreatePost({
+        title: cleanTitle || (cleanText ? cleanText.slice(0, 80) : lang === 'fr' ? 'Photo partagée' : 'صورة مرفقة'),
+        content: cleanText || (lang === 'fr' ? 'Photo partagée' : 'صورة مرفقة'),
+        category: composerCategory,
+        pinned: isAdmin ? composerPinned : false,
+        linkUrl: cleanLink,
+        imageUrl: cleanImg,
+      });
+      setComposerTitle('');
+      setComposerText('');
+      setComposerCategory('information');
+      setComposerPinned(false);
+      setComposerLink('');
+      setComposerShowLink(false);
+      setComposerImage('');
+      setComposerExpanded(false);
+    } catch (err) {
+      setComposerError(
+        err instanceof Error
+          ? err.message
+          : lang === 'fr'
+          ? 'Impossible de publier.'
+          : 'تعذر نشر المنشور.'
+      );
+    } finally {
+      setComposerSaving(false);
+    }
+  };
+
+  const handleToggleHide = async (ann: PortalAnnouncement) => {
+    setBusyId(ann.announcementId);
+    setListError(null);
+    try {
+      await onToggleHidePost(ann);
+    } catch (err) {
+      setListError(
+        err instanceof Error
+          ? err.message
+          : lang === 'fr'
+          ? 'Impossible de masquer cette publication.'
+          : 'تعذر إخفاء هذا المنشور.'
       );
     } finally {
       setBusyId(null);
@@ -596,87 +705,163 @@ export function CommunityFeedView({
             </button>
           </div>
 
-          {/* Facebook-style Composer Card */}
-          <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
-            <div className="flex items-center gap-3">
+          {/* Inline Facebook-style Post Composer (available to ALL neighbors + Admin) */}
+          <form
+            onSubmit={(e) => void handleComposerSubmit(e)}
+            className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3"
+          >
+            <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-teal-50 border border-teal-200 text-[#0F766E] flex items-center justify-center text-xs font-bold shrink-0">
                 {getInitials(currentUser.name)}
               </div>
+              <div className="flex-1 min-w-0 space-y-2">
+                {composerExpanded && (
+                  <input
+                    type="text"
+                    value={composerTitle}
+                    onChange={(e) => setComposerTitle(e.target.value)}
+                    placeholder={
+                      lang === 'fr' ? 'Titre (optionnel)' : 'العنوان (اختياري)'
+                    }
+                    className="w-full px-3 py-1.5 text-xs font-medium bg-[#F0F2F5] focus:bg-white border border-transparent focus:border-[#0F766E]/40 rounded-lg focus:outline-none"
+                  />
+                )}
+                <textarea
+                  rows={composerExpanded ? 3 : 1}
+                  value={composerText}
+                  onFocus={() => setComposerExpanded(true)}
+                  onChange={(e) => setComposerText(e.target.value)}
+                  placeholder={
+                    lang === 'fr'
+                      ? `Quoi de neuf dans l’immeuble, ${currentUser.name} ?`
+                      : `ما الجديد في الإقامة، ${currentUser.name}؟`
+                  }
+                  className="w-full px-4 py-2.5 text-sm bg-[#F0F2F5] focus:bg-white border border-transparent focus:border-[#0F766E]/40 rounded-2xl focus:outline-none resize-none transition-colors"
+                />
+              </div>
+            </div>
+
+            {composerError && (
+              <div className="p-2 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg">
+                {composerError}
+              </div>
+            )}
+
+            {composerImage && safeRenderUrl(composerImage) && (
+              <div className="relative inline-block">
+                <img
+                  src={safeRenderUrl(composerImage)!}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="max-h-56 rounded-xl object-cover border border-slate-200"
+                />
+                <button
+                  type="button"
+                  onClick={() => setComposerImage('')}
+                  aria-label={lang === 'fr' ? 'Retirer la photo' : 'إزالة الصورة'}
+                  className="absolute -top-2 -end-2 p-1 rounded-full bg-slate-900 text-white hover:bg-red-700 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {composerShowLink && (
+              <input
+                type="url"
+                value={composerLink}
+                onChange={(e) => setComposerLink(e.target.value)}
+                placeholder="https://..."
+                dir="ltr"
+                className="w-full px-3 py-1.5 text-xs bg-[#F0F2F5] focus:bg-white border border-transparent focus:border-[#0F766E]/40 rounded-lg focus:outline-none"
+              />
+            )}
+
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="inline-flex items-center gap-1.5 py-1.5 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer">
+                  <ImageIcon className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    {composerUploading
+                      ? '...'
+                      : lang === 'fr'
+                      ? 'Photo'
+                      : 'صورة'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleComposerImagePick(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComposerShowLink((v) => !v);
+                    setComposerExpanded(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 py-1.5 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  <Link2 className="w-4 h-4 text-[#0F766E] shrink-0" />
+                  <span>{lang === 'fr' ? 'Lien' : 'رابط'}</span>
+                </button>
+
+                <select
+                  value={composerCategory}
+                  onChange={(e) => setComposerCategory(e.target.value as AnnouncementCategory)}
+                  aria-label={lang === 'fr' ? 'Catégorie' : 'الفئة'}
+                  className="py-1.5 px-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/70 rounded-lg focus:outline-none cursor-pointer"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {ANNOUNCEMENT_LABELS[lang][c]}
+                    </option>
+                  ))}
+                </select>
+
+                {isAdmin && composerExpanded && (
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 px-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={composerPinned}
+                      onChange={(e) => setComposerPinned(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    <span>{lang === 'fr' ? 'Épingler' : 'تثبيت'}</span>
+                  </label>
+                )}
+              </div>
+
               <button
-                type="button"
-                onClick={() =>
-                  isAdmin ? openCreateModal('information') : onOpenMessenger('messages')
+                type="submit"
+                disabled={
+                  composerSaving ||
+                  composerUploading ||
+                  (!composerText.trim() && !composerImage.trim())
                 }
-                className="flex-1 text-start px-4 py-2.5 text-sm text-slate-500 bg-[#F0F2F5] hover:bg-slate-200/80 rounded-full cursor-pointer transition-colors truncate"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
               >
-                {isAdmin
-                  ? lang === 'fr'
-                    ? `Quoi de neuf dans l’immeuble, ${currentUser.name} ?`
-                    : `ما الجديد في الإقامة، ${currentUser.name}؟`
-                  : lang === 'fr'
-                  ? `Envie d’échanger avec vos voisins, ${currentUser.name} ?`
-                  : `تحدث مع جيرانك مباشرة، ${currentUser.name}؟`}
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {composerSaving ? '...' : lang === 'fr' ? 'Publier' : 'نشر'}
+                </span>
               </button>
             </div>
 
-            <div className="pt-2 border-t border-slate-100 grid grid-cols-3 gap-1">
-              {isAdmin ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => openCreateModal('information')}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    <ImageIcon className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span className="truncate">{lang === 'fr' ? 'Photo / Avis' : 'صورة / إعلان'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openCreateModal('travaux')}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    <Wrench className="w-4 h-4 text-amber-700 shrink-0" />
-                    <span className="truncate">{lang === 'fr' ? 'Travaux' : 'أشغال'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openCreateModal('reunion')}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    <Users className="w-4 h-4 text-[#0F766E] shrink-0" />
-                    <span className="truncate">{lang === 'fr' ? 'Réunion' : 'اجتماع'}</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onOpenMessenger('messages')}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    <MessageCircle className="w-4 h-4 text-[#0F766E] shrink-0" />
-                    <span className="truncate">{lang === 'fr' ? 'Discussion' : 'محادثة'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenMessenger('online')}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    <Users className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span className="truncate">{lang === 'fr' ? 'En ligne' : 'المتصلون'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenInbox}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    <Inbox className="w-4 h-4 text-slate-600 shrink-0" />
-                    <span className="truncate">{lang === 'fr' ? 'Admin' : 'الإدارة'}</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+            <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+              <Clock className="w-3 h-3 shrink-0" />
+              <span>
+                {lang === 'fr'
+                  ? `Chaque publication reste visible ${POST_TTL_DAYS} jours puis est supprimée automatiquement.`
+                  : `تبقى كل منشورات الجيران ظاهرة لمدة ${POST_TTL_DAYS} يوماً ثم تُحذف تلقائياً.`}
+              </span>
+            </p>
+          </form>
 
           {/* Interactive Category Filter Bar */}
           <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl overflow-x-auto clean-scroll">
@@ -740,23 +925,59 @@ export function CommunityFeedView({
               const pickerOpen = openPickerPostId === ann.announcementId;
               const showReactors = reactionsListPostId === ann.announcementId;
               const draft = commentDrafts[ann.announcementId] || '';
+              const expiry = getPostExpiryInfo(ann);
+              const canDeletePost = isAdmin || (Boolean(ann.authorId) && ann.authorId === currentUser.id);
 
               return (
                 <article
                   key={ann.announcementId}
-                  className="bg-white border border-slate-200 rounded-xl overflow-visible"
+                  className={`bg-white border rounded-xl overflow-visible ${
+                    ann.hidden ? 'border-amber-300 opacity-75' : 'border-slate-200'
+                  }`}
                 >
+                  {ann.hidden && isAdmin && (
+                    <div className="px-4 py-1.5 bg-amber-50 border-b border-amber-200 rounded-t-xl flex items-center justify-between gap-2 text-xs text-amber-800">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'fr'
+                            ? 'Publication masquée aux voisins'
+                            : 'منشور مخفي عن الجيران'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleHide(ann)}
+                        className="font-semibold underline cursor-pointer disabled:opacity-50"
+                      >
+                        {lang === 'fr' ? 'Réafficher' : 'إظهار'}
+                      </button>
+                    </div>
+                  )}
+
                   {/* Post Header */}
                   <div className="p-4 pb-2.5 flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <img
-                        src="/assets/aistudio/1798732418279_74a01c28.png"
-                        alt=""
-                        className="w-10 h-10 rounded-full object-contain border border-slate-200 bg-white p-0.5 shrink-0"
-                      />
+                      {ann.authorRole === 'tenant' ? (
+                        <div className="w-10 h-10 rounded-full bg-teal-50 border border-teal-200 text-[#0F766E] flex items-center justify-center text-xs font-bold shrink-0">
+                          {getInitials(ann.authorName)}
+                        </div>
+                      ) : (
+                        <img
+                          src="/assets/aistudio/1798732418279_74a01c28.png"
+                          alt=""
+                          className="w-10 h-10 rounded-full object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+                        />
+                      )}
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-900 truncate">
                           {ann.authorName}
+                          {ann.authorRole === 'tenant' && ann.lotNumber ? (
+                            <span className="font-normal text-xs text-slate-500 ms-1.5 tabular-nums">
+                              · Lot #{ann.lotNumber}
+                            </span>
+                          ) : null}
                         </p>
                         <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                           {ann.pinned && (
@@ -773,76 +994,114 @@ export function CommunityFeedView({
                           <span className="tabular-nums">
                             {formatRelativeTime(ann.createdAt, lang)}
                           </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 tabular-nums text-slate-400">
+                            <Clock className="w-3 h-3" />
+                            {lang === 'fr'
+                              ? `${expiry.daysLeft} j restant${expiry.daysLeft > 1 ? 's' : ''}`
+                              : `متبقي ${expiry.daysLeft} ي`}
+                          </span>
                         </div>
                       </div>
                     </div>
 
-                    {isAdmin && (
+                    {(isAdmin || canDeletePost) && (
                       <div className="flex flex-wrap items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleTogglePin(ann)}
-                          title={
-                            ann.pinned
-                              ? lang === 'fr'
-                                ? 'Désépingler'
-                                : 'إلغاء التثبيت'
-                              : lang === 'fr'
-                              ? 'Épingler'
-                              : 'تثبيت'
-                          }
-                          aria-label={ann.pinned ? 'Désépingler' : 'Épingler'}
-                          className={`p-1.5 rounded-full cursor-pointer disabled:opacity-50 ${
-                            ann.pinned
-                              ? 'text-[#0F766E] bg-teal-50'
-                              : 'text-slate-500 hover:bg-slate-100'
-                          }`}
-                        >
-                          <Pin className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => openEditModal(ann)}
-                          title={lang === 'fr' ? 'Modifier' : 'تعديل'}
-                          aria-label={lang === 'fr' ? 'Modifier' : 'تعديل'}
-                          className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        {isConfirming ? (
-                          <div className="inline-flex items-center gap-1 bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                        {isAdmin && (
+                          <>
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handleDelete(ann.announcementId)}
-                              className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                              onClick={() => void handleTogglePin(ann)}
+                              title={
+                                ann.pinned
+                                  ? lang === 'fr'
+                                    ? 'Désépingler'
+                                    : 'إلغاء التثبيت'
+                                  : lang === 'fr'
+                                  ? 'Épingler'
+                                  : 'تثبيت'
+                              }
+                              aria-label={ann.pinned ? 'Désépingler' : 'Épingler'}
+                              className={`p-1.5 rounded-full cursor-pointer disabled:opacity-50 ${
+                                ann.pinned
+                                  ? 'text-[#0F766E] bg-teal-50'
+                                  : 'text-slate-500 hover:bg-slate-100'
+                              }`}
                             >
-                              {lang === 'fr' ? 'Oui' : 'نعم'}
+                              <Pin className="w-4 h-4" />
                             </button>
-                            <span className="text-red-300">/</span>
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="text-[11px] font-medium text-slate-600 hover:underline cursor-pointer"
+                              onClick={() => void handleToggleHide(ann)}
+                              title={
+                                ann.hidden
+                                  ? lang === 'fr'
+                                    ? 'Réafficher aux voisins'
+                                    : 'إظهار للجيران'
+                                  : lang === 'fr'
+                                  ? 'Masquer aux voisins'
+                                  : 'إخفاء عن الجيران'
+                              }
+                              aria-label={ann.hidden ? 'Réafficher' : 'Masquer'}
+                              className={`p-1.5 rounded-full cursor-pointer disabled:opacity-50 ${
+                                ann.hidden
+                                  ? 'text-amber-700 bg-amber-50'
+                                  : 'text-slate-500 hover:bg-slate-100'
+                              }`}
                             >
-                              {lang === 'fr' ? 'Non' : 'لا'}
+                              {ann.hidden ? (
+                                <Eye className="w-4 h-4" />
+                              ) : (
+                                <EyeOff className="w-4 h-4" />
+                              )}
                             </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmDeleteId(ann.announcementId)}
-                            title={lang === 'fr' ? 'Supprimer' : 'حذف'}
-                            aria-label={lang === 'fr' ? 'Supprimer' : 'حذف'}
-                            className="p-1.5 rounded-full text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openEditModal(ann)}
+                              title={lang === 'fr' ? 'Modifier' : 'تعديل'}
+                              aria-label={lang === 'fr' ? 'Modifier' : 'تعديل'}
+                              className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                          </>
                         )}
+                        {canDeletePost &&
+                          (isConfirming ? (
+                            <div className="inline-flex items-center gap-1 bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleDelete(ann.announcementId)}
+                                className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                              >
+                                {lang === 'fr' ? 'Oui' : 'نعم'}
+                              </button>
+                              <span className="text-red-300">/</span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="text-[11px] font-medium text-slate-600 hover:underline cursor-pointer"
+                              >
+                                {lang === 'fr' ? 'Non' : 'لا'}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDeleteId(ann.announcementId)}
+                              title={lang === 'fr' ? 'Supprimer' : 'حذف'}
+                              aria-label={lang === 'fr' ? 'Supprimer' : 'حذف'}
+                              className="p-1.5 rounded-full text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ))}
                       </div>
                     )}
                   </div>
@@ -1591,24 +1850,22 @@ export function CommunityFeedView({
                     className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
                   />
                 </label>
-                {!isFirebase && (
-                  <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
-                    <ImageIcon className="w-4 h-4" />
-                    <span>
-                      {uploading
-                        ? '...'
-                        : lang === 'fr'
-                        ? 'Ou importer une photo'
-                        : 'أو رفع صورة'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      className="hidden"
-                      onChange={(e) => void handleImagePick(e.target.files?.[0])}
-                    />
-                  </label>
-                )}
+                <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
+                  <ImageIcon className="w-4 h-4" />
+                  <span>
+                    {uploading
+                      ? '...'
+                      : lang === 'fr'
+                      ? 'Ou importer une photo'
+                      : 'أو رفع صورة'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handleImagePick(e.target.files?.[0])}
+                  />
+                </label>
                 {imageUrl && safeRenderUrl(imageUrl) && (
                   <div className="relative inline-block">
                     <img

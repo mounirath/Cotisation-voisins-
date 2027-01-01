@@ -595,6 +595,9 @@ app.get('/api/condo/state', requireAuth, (req: AuthedRequest, res) => {
   );
   const unreadInboxCount = myInbox.filter((m) => m.recipientId === myUnitId && !m.read).length;
 
+  // Auto-purge posts older than 30 days (along with reactions & comments)
+  purgeExpiredAnnouncements(db);
+
   if (isAdmin) {
     res.json({
       role: 'admin',
@@ -632,7 +635,7 @@ app.get('/api/condo/state', requireAuth, (req: AuthedRequest, res) => {
       myStatuses: db.unitStatuses.filter((s) => s.unitId === myUnitId),
       myPayments: db.payments.filter((p) => p.unitId === myUnitId),
       expenses: db.expenses, // completed + planned are transparent to all tenants!
-      announcements: db.announcements,
+      announcements: db.announcements.filter((a) => !a.hidden),
       summary: {
         totalCollected,
         totalSpent,
@@ -1262,32 +1265,81 @@ app.delete('/api/condo/expenses/:expenseId', requireAdmin, (req: AuthedRequest, 
 // ========================
 // ANNOUNCEMENTS FOR RESIDENTS
 // ========================
-app.post('/api/condo/announcements', requireAdmin, (req: AuthedRequest, res) => {
+const POST_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizePostImageUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 240_000 && SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
+  return safeExternalUrl(trimmed);
+}
+
+function purgeExpiredAnnouncements(db: ReturnType<typeof getDb>): boolean {
+  const nowMs = Date.now();
+  const expiredIds = new Set<string>();
+  const kept = db.announcements.filter((a) => {
+    const expMs = a.expiresAt
+      ? new Date(a.expiresAt).getTime()
+      : new Date(a.createdAt).getTime() + POST_TTL_MS;
+    if (!Number.isNaN(expMs) && expMs <= nowMs) {
+      expiredIds.add(a.announcementId);
+      return false;
+    }
+    return true;
+  });
+  if (expiredIds.size === 0) return false;
+  db.announcements = kept;
+  db.reactions = (db.reactions || []).filter((r) => !expiredIds.has(r.announcementId));
+  db.comments = (db.comments || []).filter((c) => !expiredIds.has(c.announcementId));
+  saveDb(db);
+  return true;
+}
+
+app.post('/api/condo/announcements', requireAuth, (req: AuthedRequest, res) => {
   const db = getDb();
+  purgeExpiredAnnouncements(db);
+  const session = req.session!;
+  const isAdmin = session.role === 'admin';
   const b = req.body || {};
   const title = String(b.title || '').trim().slice(0, 180);
   const content = String(b.content || '').trim().slice(0, 2000);
-  if (!title || !content) {
-    res.status(400).json({ error: 'Titre et contenu requis.' });
+  const imageUrl = sanitizePostImageUrl(b.imageUrl);
+  const finalContent = content || (imageUrl ? 'Photo partagée' : '');
+  const finalTitle = title || (finalContent ? finalContent.slice(0, 80) : '');
+  if (!finalTitle || !finalContent) {
+    res.status(400).json({ error: 'Texte ou photo requis.' });
     return;
   }
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + POST_TTL_MS).toISOString();
+  const actorId = isAdmin ? 'admin' : `lot_${String(session.lotNumber || 0).padStart(2, '0')}`;
+  const authorName = isAdmin
+    ? db.settings.syndicName || 'Administration'
+    : String(session.name || `Voisin Lot #${session.lotNumber}`).slice(0, 120);
   const ann = {
     announcementId: createId('ann'),
-    title,
-    content,
+    title: finalTitle,
+    content: finalContent,
     category: (['travaux', 'reunion', 'securite', 'entretien', 'information'].includes(b.category)
       ? b.category
       : 'information') as AnnouncementCategory,
-    pinned: Boolean(b.pinned),
+    pinned: isAdmin ? Boolean(b.pinned) : false,
     linkUrl: safeExternalUrl(b.linkUrl),
-    imageUrl: safeExternalUrl(b.imageUrl),
-    authorName: db.settings.syndicName || 'Administration',
+    imageUrl,
+    authorName,
+    authorId: actorId,
+    authorRole: session.role,
+    lotNumber: isAdmin ? 0 : Number(session.lotNumber || 0),
+    hidden: false,
+    expiresAt,
     createdAt: now,
     updatedAt: now,
   };
   db.announcements.unshift(ann);
-  addAudit(db, 'admin', 'create_announcement', 'announcement', ann.announcementId, `Annonce publiée : ${title}`);
+  addAudit(db, actorId, 'create_announcement', 'announcement', ann.announcementId, `Publication : ${finalTitle}`);
   saveDb(db);
   broadcastAll({ type: 'announcement:created', announcement: ann });
   res.status(201).json(ann);
@@ -1322,26 +1374,41 @@ app.patch('/api/condo/announcements/:id', requireAdmin, (req: AuthedRequest, res
     ann.category = b.category as AnnouncementCategory;
   }
   if (b.pinned !== undefined) ann.pinned = Boolean(b.pinned);
+  if (b.hidden !== undefined) ann.hidden = Boolean(b.hidden);
   if (b.linkUrl !== undefined) ann.linkUrl = safeExternalUrl(b.linkUrl);
-  if (b.imageUrl !== undefined) ann.imageUrl = safeExternalUrl(b.imageUrl);
+  if (b.imageUrl !== undefined) ann.imageUrl = sanitizePostImageUrl(b.imageUrl);
   ann.updatedAt = new Date().toISOString();
-  addAudit(db, 'admin', 'update_announcement', 'announcement', ann.announcementId, `Annonce modifiée : ${ann.title}`);
+  addAudit(
+    db,
+    'admin',
+    b.hidden !== undefined ? (ann.hidden ? 'hide_announcement' : 'show_announcement') : 'update_announcement',
+    'announcement',
+    ann.announcementId,
+    `${b.hidden !== undefined ? (ann.hidden ? 'Publication masquée' : 'Publication réaffichée') : 'Annonce modifiée'} : ${ann.title}`
+  );
   saveDb(db);
   broadcastAll({ type: 'condo:updated' });
   res.json(ann);
 });
 
-app.delete('/api/condo/announcements/:id', requireAdmin, (req: AuthedRequest, res) => {
+app.delete('/api/condo/announcements/:id', requireAuth, (req: AuthedRequest, res) => {
   const db = getDb();
+  const session = req.session!;
+  const actorId = session.role === 'admin' ? 'admin' : `lot_${String(session.lotNumber || 0).padStart(2, '0')}`;
   const idx = db.announcements.findIndex((a) => a.announcementId === req.params.id);
   if (idx === -1) {
     res.status(404).json({ error: 'Annonce introuvable.' });
     return;
   }
+  const target = db.announcements[idx];
+  if (session.role !== 'admin' && target.authorId !== actorId) {
+    res.status(403).json({ error: 'Seule l’administration ou l’auteur peut supprimer cette publication.' });
+    return;
+  }
   const [removed] = db.announcements.splice(idx, 1);
   db.reactions = (db.reactions || []).filter((r) => r.announcementId !== removed.announcementId);
   db.comments = (db.comments || []).filter((c) => c.announcementId !== removed.announcementId);
-  addAudit(db, 'admin', 'delete_announcement', 'announcement', removed.announcementId, `Annonce supprimée : ${removed.title}`);
+  addAudit(db, actorId, 'delete_announcement', 'announcement', removed.announcementId, `Publication supprimée : ${removed.title}`);
   saveDb(db);
   broadcastAll({ type: 'condo:updated' });
   broadcastAll({ type: 'social:updated' });
@@ -1355,6 +1422,7 @@ const ALLOWED_REACTIONS = new Set(['like', 'love', 'care', 'haha', 'wow', 'sad']
 
 app.get('/api/condo/social', requireAuth, (_req: AuthedRequest, res) => {
   const db = getDb();
+  purgeExpiredAnnouncements(db);
   res.json({
     reactions: db.reactions || [],
     comments: (db.comments || []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
