@@ -1339,9 +1339,128 @@ app.delete('/api/condo/announcements/:id', requireAdmin, (req: AuthedRequest, re
     return;
   }
   const [removed] = db.announcements.splice(idx, 1);
+  db.reactions = (db.reactions || []).filter((r) => r.announcementId !== removed.announcementId);
+  db.comments = (db.comments || []).filter((c) => c.announcementId !== removed.announcementId);
   addAudit(db, 'admin', 'delete_announcement', 'announcement', removed.announcementId, `Annonce supprimée : ${removed.title}`);
   saveDb(db);
   broadcastAll({ type: 'condo:updated' });
+  broadcastAll({ type: 'social:updated' });
+  res.json({ ok: true });
+});
+
+// ========================
+// FACEBOOK-STYLE REACTIONS & COMMENTS
+// ========================
+const ALLOWED_REACTIONS = new Set(['like', 'love', 'care', 'haha', 'wow', 'sad']);
+
+app.get('/api/condo/social', requireAuth, (_req: AuthedRequest, res) => {
+  const db = getDb();
+  res.json({
+    reactions: db.reactions || [],
+    comments: (db.comments || []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  });
+});
+
+app.post('/api/condo/announcements/:id/reactions', requireAuth, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const session = req.session!;
+  const announcementId = req.params.id;
+  if (!db.announcements.some((a) => a.announcementId === announcementId)) {
+    res.status(404).json({ error: 'Publication introuvable.' });
+    return;
+  }
+  const rawType = req.body?.type;
+  const actorId = session.role === 'admin' ? 'admin' : `lot_${String(session.lotNumber || 0).padStart(2, '0')}`;
+  const reactionId = `${announcementId}__${actorId}`;
+  db.reactions = db.reactions || [];
+  const existingIdx = db.reactions.findIndex((r) => r.reactionId === reactionId);
+
+  if (rawType === null || rawType === '') {
+    if (existingIdx !== -1) db.reactions.splice(existingIdx, 1);
+    saveDb(db);
+    broadcastAll({ type: 'social:updated' });
+    res.json({ reaction: null });
+    return;
+  }
+
+  if (typeof rawType !== 'string' || !ALLOWED_REACTIONS.has(rawType)) {
+    res.status(400).json({ error: 'Réaction invalide.' });
+    return;
+  }
+
+  if (existingIdx !== -1 && db.reactions[existingIdx].type === rawType) {
+    db.reactions.splice(existingIdx, 1);
+    saveDb(db);
+    broadcastAll({ type: 'social:updated' });
+    res.json({ reaction: null });
+    return;
+  }
+
+  const next = {
+    reactionId,
+    announcementId,
+    actorId,
+    actorName: String(session.name || (session.role === 'admin' ? 'Administration' : `Voisin Lot #${session.lotNumber}`)).slice(0, 120),
+    lotNumber: Number(session.lotNumber || 0),
+    type: rawType as 'like' | 'love' | 'care' | 'haha' | 'wow' | 'sad',
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (existingIdx !== -1) db.reactions[existingIdx] = next;
+  else db.reactions.push(next);
+  saveDb(db);
+  broadcastAll({ type: 'social:updated' });
+  res.json({ reaction: next });
+});
+
+app.post('/api/condo/announcements/:id/comments', requireAuth, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const session = req.session!;
+  const announcementId = req.params.id;
+  if (!db.announcements.some((a) => a.announcementId === announcementId)) {
+    res.status(404).json({ error: 'Publication introuvable.' });
+    return;
+  }
+  const text = String(req.body?.text || '').trim().slice(0, 1000);
+  if (!text) {
+    res.status(400).json({ error: 'Le commentaire ne peut pas être vide.' });
+    return;
+  }
+  const authorId = session.role === 'admin' ? 'admin' : `lot_${String(session.lotNumber || 0).padStart(2, '0')}`;
+  const comment = {
+    commentId: createId('cmt'),
+    announcementId,
+    authorId,
+    authorName: String(session.name || (session.role === 'admin' ? 'Administration' : `Voisin Lot #${session.lotNumber}`)).slice(0, 120),
+    authorRole: session.role,
+    lotNumber: Number(session.lotNumber || 0),
+    text,
+    createdAt: new Date().toISOString(),
+  };
+  db.comments = db.comments || [];
+  db.comments.push(comment);
+  saveDb(db);
+  broadcastAll({ type: 'social:updated' });
+  res.status(201).json(comment);
+});
+
+app.delete('/api/condo/comments/:commentId', requireAuth, (req: AuthedRequest, res) => {
+  const db = getDb();
+  const session = req.session!;
+  db.comments = db.comments || [];
+  const idx = db.comments.findIndex((c) => c.commentId === req.params.commentId);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Commentaire introuvable.' });
+    return;
+  }
+  const actorId = session.role === 'admin' ? 'admin' : `lot_${String(session.lotNumber || 0).padStart(2, '0')}`;
+  if (session.role !== 'admin' && db.comments[idx].authorId !== actorId) {
+    res.status(403).json({ error: 'Non autorisé à supprimer ce commentaire.' });
+    return;
+  }
+  db.comments.splice(idx, 1);
+  saveDb(db);
+  broadcastAll({ type: 'social:updated' });
   res.json({ ok: true });
 });
 

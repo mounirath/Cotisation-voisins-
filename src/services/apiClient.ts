@@ -7,12 +7,15 @@ import type {
   OnlineUser,
   PortalAnnouncement,
   PortalChatMessage,
+  PortalComment,
   PortalExpense,
   PortalInboxMessage,
   PortalPayment,
+  PortalReaction,
   PortalSettings,
   PortalStateResponse,
   PortalUser,
+  ReactionType,
   TenantPasswordResult,
 } from '../types/portal';
 
@@ -367,6 +370,37 @@ export const api = {
           method: 'DELETE',
         }),
 
+  getSocial: () =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.getSocial()
+      : apiRequest<{ reactions: PortalReaction[]; comments: PortalComment[] }>('/api/condo/social'),
+
+  setReaction: (announcementId: string, type: ReactionType | null) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.setReaction(announcementId, type)
+      : apiRequest<{ reaction: PortalReaction | null }>(
+          `/api/condo/announcements/${announcementId}/reactions`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ type }),
+          }
+        ),
+
+  addComment: (announcementId: string, text: string) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.addComment(announcementId, text)
+      : apiRequest<PortalComment>(`/api/condo/announcements/${announcementId}/comments`, {
+          method: 'POST',
+          body: JSON.stringify({ text }),
+        }),
+
+  deleteComment: (commentId: string) =>
+    backendMode === 'firebase'
+      ? firebasePortalApi.deleteComment(commentId)
+      : apiRequest<{ ok: boolean }>(`/api/condo/comments/${commentId}`, {
+          method: 'DELETE',
+        }),
+
   sendReminders: (lotNumbers: number[], title: string, message: string) =>
     backendMode === 'firebase'
       ? firebasePortalApi.sendReminders(lotNumbers, title, message)
@@ -425,6 +459,7 @@ export interface WsEventHandlers {
   onPresence?: (online: OnlineUser[]) => void;
   onAnnouncement?: (ann: PortalAnnouncement) => void;
   onCondoUpdated?: () => void;
+  onSocialUpdated?: () => void;
 }
 
 export function createRealtimeSocket(token: string, handlers: WsEventHandlers) {
@@ -466,6 +501,8 @@ export function createRealtimeSocket(token: string, handlers: WsEventHandlers) {
           handlers.onAnnouncement?.(data.announcement);
         } else if (data.type === 'condo:updated') {
           handlers.onCondoUpdated?.();
+        } else if (data.type === 'social:updated') {
+          handlers.onSocialUpdated?.();
         }
       } catch {
         // Ignore malformed event

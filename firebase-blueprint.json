@@ -339,6 +339,14 @@
     "/portalPresence/{actorId}": {
       "schema": "PortalPresence",
       "description": "Présence en ligne en temps réel des voisins et de l'administration (heartbeat)."
+    },
+    "/portalReactions/{reactionId}": {
+      "schema": "PortalReaction",
+      "description": "Réactions façon Facebook (J'aime, J'adore, Solidaire, Haha, Waouh, Triste) sur les publications du bâtiment."
+    },
+    "/portalComments/{commentId}": {
+      "schema": "PortalComment",
+      "description": "Commentaires des voisins et de l'administration sur les publications du bâtiment."
     }
   }
 }

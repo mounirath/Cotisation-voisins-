@@ -49,14 +49,17 @@ import {
   type PortalAuditLog,
   type PortalCampaign,
   type PortalChatMessage,
+  type PortalComment,
   type PortalExpense,
   type PortalInboxMessage,
   type PortalPayment,
+  type PortalReaction,
   type PortalSettings,
   type PortalSummary,
   type PortalUnit,
   type PortalUnitStatus,
   type PortalUser,
+  type ReactionType,
 } from './types/portal';
 import { copyToClipboard } from './utils/clipboard';
 import { PortalAuthScreen } from './components/PortalAuthScreen';
@@ -135,6 +138,8 @@ export default function App() {
   const [payments, setPayments] = useState<PortalPayment[]>([]);
   const [expenses, setExpenses] = useState<PortalExpense[]>([]);
   const [announcements, setAnnouncements] = useState<PortalAnnouncement[]>([]);
+  const [reactions, setReactions] = useState<PortalReaction[]>([]);
+  const [comments, setComments] = useState<PortalComment[]>([]);
   const [auditLogs, setAuditLogs] = useState<PortalAuditLog[]>([]);
   const [passwordResetRequests, setPasswordResetRequests] = useState<PasswordResetRequest[]>([]);
   const [summary, setSummary] = useState<PortalSummary>({
@@ -269,10 +274,11 @@ export default function App() {
     if (!getSessionToken()) return;
     setLoadingData(true);
     try {
-      const [state, chatRes, inboxRes] = await Promise.all([
+      const [state, chatRes, inboxRes, socialRes] = await Promise.all([
         api.getState(),
         api.getChat(),
         api.getInbox(),
+        api.getSocial().catch(() => ({ reactions: [], comments: [] })),
       ]);
       setSettings(state.settings);
       setCondoName(state.settings.name);
@@ -308,6 +314,8 @@ export default function App() {
       setOnlineUsers(chatRes.online);
       setInboxMessages(inboxRes.messages);
       setContacts(inboxRes.contacts);
+      setReactions(socialRes.reactions);
+      setComments(socialRes.comments);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erreur de chargement');
     } finally {
@@ -374,6 +382,15 @@ export default function App() {
       },
       onCondoUpdated: () => {
         void refreshState();
+      },
+      onSocialUpdated: () => {
+        void api
+          .getSocial()
+          .then((res) => {
+            setReactions(res.reactions);
+            setComments(res.comments);
+          })
+          .catch(() => {});
       },
     });
 
@@ -476,6 +493,8 @@ export default function App() {
     setChatMessages([]);
     setInboxMessages([]);
     setOnlineUsers([]);
+    setReactions([]);
+    setComments([]);
     setPasswordResetRequests([]);
     setMessengerOpen(false);
     setActiveTab('dashboard');
@@ -756,8 +775,11 @@ export default function App() {
                   currency={currency}
                   condoName={condoName}
                   announcements={announcements}
+                  reactions={reactions}
+                  comments={comments}
                   chatMessages={chatMessages}
                   onlineUsers={onlineUsers}
+                  unreadInboxCount={unreadInboxCount}
                   activeCampaign={activeCampaign}
                   summary={summary}
                   myUnit={myUnit}
@@ -783,6 +805,28 @@ export default function App() {
                     await refreshState();
                     showToast(lang === 'fr' ? 'Publication supprimée.' : 'تم حذف المنشور.');
                   }}
+                  onReact={async (announcementId: string, type: ReactionType | null) => {
+                    try {
+                      const res = await api.setReaction(announcementId, type);
+                      const reactionId = `${announcementId}__${user.id}`;
+                      setReactions((prev) => {
+                        const without = prev.filter((r) => r.reactionId !== reactionId);
+                        return res.reaction ? [...without, res.reaction] : without;
+                      });
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Erreur réaction');
+                    }
+                  }}
+                  onAddComment={async (announcementId: string, text: string) => {
+                    const created = await api.addComment(announcementId, text);
+                    setComments((prev) =>
+                      prev.some((c) => c.commentId === created.commentId) ? prev : [...prev, created]
+                    );
+                  }}
+                  onDeleteComment={async (commentId: string) => {
+                    await api.deleteComment(commentId);
+                    setComments((prev) => prev.filter((c) => c.commentId !== commentId));
+                  }}
                   onOpenMessenger={(tab = 'messages') => {
                     setMessengerTab(tab);
                     setMessengerOpen(true);
@@ -791,6 +835,10 @@ export default function App() {
                   onOpenCampaigns={() => setActiveTab('campaigns')}
                   onOpenPayments={() => setActiveTab('payments')}
                   onOpenWorks={() => setActiveTab('works')}
+                  onOpenAnnouncements={() => setActiveTab('announcements')}
+                  onOpenInbox={() => setActiveTab('inbox')}
+                  onOpenFullChat={() => setActiveTab('chat')}
+                  onNotify={(msg) => showToast(msg)}
                 />
               )}
 

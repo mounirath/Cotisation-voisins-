@@ -528,6 +528,31 @@ service cloud.firestore {
         && d.lastSeen is timestamp;
     }
 
+    function isValidPortalReaction(d) {
+      return d.keys().hasAll(['reactionId', 'announcementId', 'actorId', 'actorName', 'lotNumber', 'type', 'updatedAt'])
+        && d.keys().hasOnly(['reactionId', 'announcementId', 'actorId', 'actorName', 'lotNumber', 'type', 'updatedAt'])
+        && isValidId(d.reactionId)
+        && isValidId(d.announcementId)
+        && (d.actorId == 'admin' || isValidUnitId(d.actorId))
+        && d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 120
+        && d.lotNumber is number && d.lotNumber >= 0 && d.lotNumber <= 40
+        && d.type is string && d.type in ['like', 'love', 'care', 'haha', 'wow', 'sad']
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPortalComment(d) {
+      return d.keys().hasAll(['commentId', 'announcementId', 'authorId', 'authorName', 'authorRole', 'lotNumber', 'text', 'createdAt'])
+        && d.keys().hasOnly(['commentId', 'announcementId', 'authorId', 'authorName', 'authorRole', 'lotNumber', 'text', 'createdAt'])
+        && isValidId(d.commentId)
+        && isValidId(d.announcementId)
+        && (d.authorId == 'admin' || isValidUnitId(d.authorId))
+        && d.authorName is string && d.authorName.size() >= 1 && d.authorName.size() <= 120
+        && d.authorRole is string && d.authorRole in ['admin', 'tenant']
+        && d.lotNumber is number && d.lotNumber >= 0 && d.lotNumber <= 40
+        && d.text is string && d.text.size() >= 1 && d.text.size() <= 1000
+        && d.createdAt is timestamp;
+    }
+
     // --- Legacy Google-Auth Collection Rules ---
 
     match /admins/{adminUid} {
@@ -970,6 +995,45 @@ service cloud.firestore {
       allow delete: if (actorId == 'admin' || isValidUnitId(actorId))
         && isPortalMember()
         && actorId == portalActorId();
+    }
+
+    match /portalReactions/{reactionId} {
+      allow get: if isValidId(reactionId) && isPortalMember();
+      allow list: if isPortalMember();
+      allow create: if isValidId(reactionId)
+        && isPortalMember()
+        && isValidPortalReaction(incoming())
+        && incoming().reactionId == reactionId
+        && incoming().actorId == portalActorId()
+        && incoming().updatedAt == request.time
+        && reactionId == incoming().announcementId + '__' + portalActorId();
+      allow update: if isValidId(reactionId)
+        && isPortalMember()
+        && isValidPortalReaction(incoming())
+        && existing().actorId == portalActorId()
+        && incoming().reactionId == existing().reactionId
+        && incoming().announcementId == existing().announcementId
+        && incoming().actorId == existing().actorId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(reactionId)
+        && isPortalMember()
+        && (existing().actorId == portalActorId() || isPortalAdmin());
+    }
+
+    match /portalComments/{commentId} {
+      allow get: if isValidId(commentId) && isPortalMember();
+      allow list: if isPortalMember();
+      allow create: if isValidId(commentId)
+        && isPortalMember()
+        && isValidPortalComment(incoming())
+        && incoming().commentId == commentId
+        && incoming().authorId == portalActorId()
+        && incoming().authorRole == portalActorRole()
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(commentId)
+        && isPortalMember()
+        && (existing().authorId == portalActorId() || isPortalAdmin());
     }
   }
 }

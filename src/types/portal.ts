@@ -142,6 +142,29 @@ export interface PortalExpense {
   updatedAt: string;
 }
 
+export type ReactionType = 'like' | 'love' | 'care' | 'haha' | 'wow' | 'sad';
+
+export interface PortalReaction {
+  reactionId: string;
+  announcementId: string;
+  actorId: string;
+  actorName: string;
+  lotNumber: number;
+  type: ReactionType;
+  updatedAt: string;
+}
+
+export interface PortalComment {
+  commentId: string;
+  announcementId: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'admin' | 'tenant';
+  lotNumber: number;
+  text: string;
+  createdAt: string;
+}
+
 export interface PortalAnnouncement {
   announcementId: string;
   title: string;

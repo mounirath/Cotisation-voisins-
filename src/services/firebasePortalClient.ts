@@ -45,14 +45,17 @@ import type {
   PortalAuditLog,
   PortalCampaign,
   PortalChatMessage,
+  PortalComment,
   PortalExpense,
   PortalInboxMessage,
   PortalPayment,
+  PortalReaction,
   PortalSettings,
   PortalStateResponse,
   PortalUnit,
   PortalUnitStatus,
   PortalUser,
+  ReactionType,
 } from '../types/portal';
 
 const ADMIN_EMAIL = 'admin54@copro54.app';
@@ -1736,6 +1739,94 @@ export const firebasePortalApi = {
     return { ok: true };
   },
 
+  getSocial: async (): Promise<{ reactions: PortalReaction[]; comments: PortalComment[] }> => {
+    const [reactSnap, cmtSnap] = await Promise.all([
+      getDocs(query(collection(db, 'portalReactions'), limit(500))),
+      getDocs(query(collection(db, 'portalComments'), orderBy('createdAt', 'asc'), limit(500))),
+    ]);
+    const reactions: PortalReaction[] = reactSnap.docs.map((d) => {
+      const x = d.data();
+      return {
+        reactionId: String(x.reactionId),
+        announcementId: String(x.announcementId),
+        actorId: String(x.actorId),
+        actorName: String(x.actorName || ''),
+        lotNumber: Number(x.lotNumber || 0),
+        type: (x.type as ReactionType) || 'like',
+        updatedAt: tsToIso(x.updatedAt),
+      };
+    });
+    const comments: PortalComment[] = cmtSnap.docs.map((d) => {
+      const x = d.data();
+      return {
+        commentId: String(x.commentId),
+        announcementId: String(x.announcementId),
+        authorId: String(x.authorId),
+        authorName: String(x.authorName || ''),
+        authorRole: x.authorRole === 'admin' ? 'admin' : 'tenant',
+        lotNumber: Number(x.lotNumber || 0),
+        text: String(x.text || ''),
+        createdAt: tsToIso(x.createdAt),
+      };
+    });
+    return { reactions, comments };
+  },
+
+  setReaction: async (announcementId: string, type: ReactionType | null): Promise<{ reaction: PortalReaction | null }> => {
+    if (!activePortalUser) throw new Error('Non authentifié.');
+    const actorId = activePortalUser.id;
+    const reactionId = `${announcementId}__${actorId}`;
+    const ref = doc(db, 'portalReactions', reactionId);
+    const snap = await getDoc(ref);
+    if (!type || (snap.exists() && snap.data().type === type)) {
+      if (snap.exists()) await deleteDoc(ref);
+      return { reaction: null };
+    }
+    const payload = {
+      reactionId,
+      announcementId,
+      actorId,
+      actorName: String(activePortalUser.name || 'Voisin').slice(0, 120),
+      lotNumber: Number(activePortalUser.lotNumber || 0),
+      type,
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(ref, payload);
+    return {
+      reaction: {
+        ...payload,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  },
+
+  addComment: async (announcementId: string, text: string): Promise<PortalComment> => {
+    if (!activePortalUser) throw new Error('Non authentifié.');
+    const clean = text.trim().slice(0, 1000);
+    if (!clean) throw new Error('Le commentaire ne peut pas être vide.');
+    const commentId = createId('cmt');
+    const payload = {
+      commentId,
+      announcementId,
+      authorId: activePortalUser.id,
+      authorName: String(activePortalUser.name || 'Voisin').slice(0, 120),
+      authorRole: activePortalUser.role,
+      lotNumber: Number(activePortalUser.lotNumber || 0),
+      text: clean,
+      createdAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'portalComments', commentId), payload);
+    return {
+      ...payload,
+      createdAt: new Date().toISOString(),
+    };
+  },
+
+  deleteComment: async (commentId: string): Promise<{ ok: boolean }> => {
+    await deleteDoc(doc(db, 'portalComments', commentId));
+    return { ok: true };
+  },
+
   sendReminders: async (lotNumbers: number[], title: string, message: string) => {
     if (!activePortalUser) throw new Error('Non authentifié.');
     const batch = writeBatch(db);
@@ -1922,6 +2013,7 @@ export const firebasePortalApi = {
     onPresence?: (online: OnlineUser[]) => void;
     onAnnouncement?: (ann: PortalAnnouncement) => void;
     onCondoUpdated?: () => void;
+    onSocialUpdated?: () => void;
   }) => {
     if (!activePortalUser) return () => {};
     const currentUser = activePortalUser;
@@ -2061,6 +2153,36 @@ export const firebasePortalApi = {
       }
     );
 
+    let reactReady = false;
+    const unsubReact = onSnapshot(
+      query(collection(db, 'portalReactions'), limit(500)),
+      () => {
+        if (!reactReady) {
+          reactReady = true;
+          return;
+        }
+        handlers.onSocialUpdated?.();
+      },
+      (err) => {
+        console.warn('Realtime reactions listener error:', err);
+      }
+    );
+
+    let cmtReady = false;
+    const unsubCmt = onSnapshot(
+      query(collection(db, 'portalComments'), orderBy('createdAt', 'asc'), limit(500)),
+      () => {
+        if (!cmtReady) {
+          cmtReady = true;
+          return;
+        }
+        handlers.onSocialUpdated?.();
+      },
+      (err) => {
+        console.warn('Realtime comments listener error:', err);
+      }
+    );
+
     return () => {
       window.clearInterval(heartbeatTimer);
       unsubChat();
@@ -2068,6 +2190,8 @@ export const firebasePortalApi = {
       unsubInboxRecv();
       unsubInboxSent();
       unsubAnn();
+      unsubReact();
+      unsubCmt();
     };
   },
 };

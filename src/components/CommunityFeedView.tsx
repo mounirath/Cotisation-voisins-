@@ -1,19 +1,29 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ExternalLink,
   Image as ImageIcon,
+  Inbox,
   Megaphone,
   MessageCircle,
+  MessageSquare,
+  Newspaper,
   Pencil,
   Pin,
   Plus,
+  Search,
+  Send,
+  Share2,
+  Smile,
+  ThumbsUp,
   Trash2,
   Users,
   Wallet,
+  Wrench,
   X,
 } from 'lucide-react';
 import { formatDate, formatMoney } from '../i18n/translations';
 import { api, getBackendMode } from '../services/apiClient';
+import { copyToClipboard } from '../utils/clipboard';
 import type { CurrencyCode, LangCode } from '../types/condo';
 import {
   ANNOUNCEMENT_LABELS,
@@ -23,10 +33,13 @@ import {
   type PortalAnnouncement,
   type PortalCampaign,
   type PortalChatMessage,
+  type PortalComment,
+  type PortalReaction,
   type PortalSummary,
   type PortalUnit,
   type PortalUnitStatus,
   type PortalUser,
+  type ReactionType,
 } from '../types/portal';
 import { UnitStatusIndicator } from './StatusLabel';
 import { TranslatedText } from './TranslatedText';
@@ -37,8 +50,11 @@ interface CommunityFeedViewProps {
   currency: CurrencyCode;
   condoName: string;
   announcements: PortalAnnouncement[];
+  reactions: PortalReaction[];
+  comments: PortalComment[];
   chatMessages: PortalChatMessage[];
   onlineUsers: OnlineUser[];
+  unreadInboxCount: number;
   activeCampaign?: PortalCampaign;
   summary: PortalSummary;
   myUnit: PortalUnit | null;
@@ -49,11 +65,18 @@ interface CommunityFeedViewProps {
   onUpdatePost: (id: string, payload: Partial<PortalAnnouncement>) => Promise<void>;
   onTogglePinPost: (ann: PortalAnnouncement) => Promise<void>;
   onDeletePost: (id: string) => Promise<void>;
+  onReact: (announcementId: string, type: ReactionType | null) => Promise<void>;
+  onAddComment: (announcementId: string, text: string) => Promise<void>;
+  onDeleteComment: (commentId: string) => Promise<void>;
   onOpenMessenger: (tab?: 'messages' | 'online') => void;
   onOpenDeclarePayment: () => void;
   onOpenCampaigns: () => void;
   onOpenPayments: () => void;
   onOpenWorks: () => void;
+  onOpenAnnouncements: () => void;
+  onOpenInbox: () => void;
+  onOpenFullChat: () => void;
+  onNotify: (msg: string) => void;
 }
 
 const CATEGORIES: AnnouncementCategory[] = [
@@ -64,11 +87,47 @@ const CATEGORIES: AnnouncementCategory[] = [
   'information',
 ];
 
+const REACTIONS: Array<{
+  type: ReactionType;
+  emoji: string;
+  labelFr: string;
+  labelAr: string;
+  textClass: string;
+}> = [
+  { type: 'like', emoji: '👍', labelFr: "J'aime", labelAr: 'أعجبني', textClass: 'text-[#0F766E]' },
+  { type: 'love', emoji: '❤️', labelFr: "J'adore", labelAr: 'أحببته', textClass: 'text-rose-600' },
+  { type: 'care', emoji: '🤗', labelFr: 'Solidaire', labelAr: 'متضامن', textClass: 'text-amber-600' },
+  { type: 'haha', emoji: '😄', labelFr: 'Haha', labelAr: 'أضحكني', textClass: 'text-amber-600' },
+  { type: 'wow', emoji: '😮', labelFr: 'Waouh', labelAr: 'واو', textClass: 'text-amber-600' },
+  { type: 'sad', emoji: '😢', labelFr: 'Triste', labelAr: 'أحزنني', textClass: 'text-blue-600' },
+];
+
+const COMMENT_EMOJIS = ['👍', '🙏', '❤️', '😊', '✅', '🤝', '👏', '⚠️', '🏠', '💡', '🔧', '📅'];
+
+function getReactionMeta(type: ReactionType) {
+  return REACTIONS.find((r) => r.type === type) || REACTIONS[0];
+}
+
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'V';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatRelativeTime(iso: string, lang: LangCode): string {
+  try {
+    const dt = new Date(iso).getTime();
+    if (Number.isNaN(dt)) return '';
+    const diffMin = Math.floor((Date.now() - dt) / 60_000);
+    if (diffMin < 1) return lang === 'fr' ? 'À l’instant' : 'الآن';
+    if (diffMin < 60) return lang === 'fr' ? `Il y a ${diffMin} min` : `منذ ${diffMin} د`;
+    const diffH = Math.floor(diffMin / 60);
+    if (diffH < 24) return lang === 'fr' ? `Il y a ${diffH} h` : `منذ ${diffH} س`;
+    return formatDate(iso.slice(0, 10), lang);
+  } catch {
+    return formatDate(iso.slice(0, 10), lang);
+  }
 }
 
 export function CommunityFeedView({
@@ -77,8 +136,11 @@ export function CommunityFeedView({
   currency,
   condoName,
   announcements,
+  reactions,
+  comments,
   chatMessages,
   onlineUsers,
+  unreadInboxCount,
   activeCampaign,
   summary,
   myUnit,
@@ -89,15 +151,23 @@ export function CommunityFeedView({
   onUpdatePost,
   onTogglePinPost,
   onDeletePost,
+  onReact,
+  onAddComment,
+  onDeleteComment,
   onOpenMessenger,
   onOpenDeclarePayment,
   onOpenCampaigns,
   onOpenPayments,
   onOpenWorks,
+  onOpenAnnouncements,
+  onOpenInbox,
+  onOpenFullChat,
+  onNotify,
 }: CommunityFeedViewProps) {
   const isAdmin = currentUser.role === 'admin';
   const isFirebase = getBackendMode() === 'firebase';
 
+  const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | AnnouncementCategory>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<PortalAnnouncement | null>(null);
@@ -115,16 +185,59 @@ export function CommunityFeedView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
+  // Facebook-style reaction picker, comments & emoji state per post
+  const [openPickerPostId, setOpenPickerPostId] = useState<string | null>(null);
+  const [reactionsListPostId, setReactionsListPostId] = useState<string | null>(null);
+  const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentBusyId, setCommentBusyId] = useState<string | null>(null);
+  const [emojiPostId, setEmojiPostId] = useState<string | null>(null);
+  const commentRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const reactionsByPost = useMemo(() => {
+    const map = new Map<string, PortalReaction[]>();
+    for (const r of reactions) {
+      const list = map.get(r.announcementId);
+      if (list) list.push(r);
+      else map.set(r.announcementId, [r]);
+    }
+    return map;
+  }, [reactions]);
+
+  const commentsByPost = useMemo(() => {
+    const map = new Map<string, PortalComment[]>();
+    for (const c of comments) {
+      const list = map.get(c.announcementId);
+      if (list) list.push(c);
+      else map.set(c.announcementId, [c]);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    }
+    return map;
+  }, [comments]);
+
   const filteredPosts = useMemo(() => {
-    const base =
-      categoryFilter === 'all'
-        ? announcements
-        : announcements.filter((a) => a.category === categoryFilter);
+    const q = searchQuery.trim().toLowerCase();
+    const base = announcements.filter((a) => {
+      if (categoryFilter !== 'all' && a.category !== categoryFilter) return false;
+      if (!q) return true;
+      return (
+        a.title.toLowerCase().includes(q) ||
+        a.content.toLowerCase().includes(q) ||
+        a.authorName.toLowerCase().includes(q)
+      );
+    });
     return [...base].sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       return b.createdAt.localeCompare(a.createdAt);
     });
-  }, [announcements, categoryFilter]);
+  }, [announcements, categoryFilter, searchQuery]);
+
+  const pinnedPosts = useMemo(
+    () => announcements.filter((a) => a.pinned).slice(0, 3),
+    [announcements]
+  );
 
   const onlineNeighbors = useMemo(
     () =>
@@ -153,11 +266,11 @@ export function CommunityFeedView({
     setError(null);
   };
 
-  const openCreateModal = () => {
+  const openCreateModal = (initialCategory: AnnouncementCategory = 'information') => {
     setEditingPost(null);
     setTitle('');
     setContent('');
-    setCategory('information');
+    setCategory(initialCategory);
     setPinned(false);
     setLinkUrl('');
     setImageUrl('');
@@ -228,85 +341,310 @@ export function CommunityFeedView({
     }
   };
 
+  const handleCommentSubmit = async (announcementId: string) => {
+    const draft = (commentDrafts[announcementId] || '').trim();
+    if (!draft) return;
+    setCommentBusyId(announcementId);
+    setListError(null);
+    try {
+      await onAddComment(announcementId, draft);
+      setCommentDrafts((prev) => ({ ...prev, [announcementId]: '' }));
+      setExpandedComments((prev) => ({ ...prev, [announcementId]: true }));
+      setEmojiPostId(null);
+    } catch (err) {
+      setListError(
+        err instanceof Error
+          ? err.message
+          : lang === 'fr'
+          ? 'Impossible d’ajouter le commentaire.'
+          : 'تعذر إضافة التعليق.'
+      );
+    } finally {
+      setCommentBusyId(null);
+    }
+  };
+
+  const handleShare = async (ann: PortalAnnouncement) => {
+    const shareText = `${ann.title}\n${ann.content}${ann.linkUrl ? `\n${ann.linkUrl}` : ''}\n— ${condoName}`;
+    await copyToClipboard(shareText);
+    onNotify(lang === 'fr' ? 'Publication copiée pour partage.' : 'تم نسخ المنشور للمشاركة.');
+  };
+
+  const focusCommentInput = (announcementId: string) => {
+    setExpandedComments((prev) => ({ ...prev, [announcementId]: true }));
+    window.requestAnimationFrame(() => {
+      commentRefs.current[announcementId]?.focus();
+    });
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Page Title */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs text-slate-500 mb-1">
-            {lang === 'fr'
-              ? `${condoName} · Fil d’actualités des voisins et suivi des cotisations`
-              : `${condoName} · آخر مستجدات الجيران ومتابعة المساهمات`}
-          </p>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            {lang === 'fr' ? 'Fil & Vie du bâtiment' : 'آخر المستجدات والمساهمات'}
-          </h1>
+    <div className="space-y-4">
+      {/* Facebook-style Top Search & Quick Tabs Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[200px] max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              lang === 'fr'
+                ? 'Rechercher une publication...'
+                : 'ابحث في منشورات الإقامة...'
+            }
+            className="w-full ps-9 pe-3 py-2 text-xs bg-[#F0F2F5] rounded-full focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30 focus:bg-white transition-colors"
+          />
         </div>
-        <button
-          type="button"
-          onClick={() => onOpenMessenger('messages')}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <MessageCircle className="w-4 h-4" />
-          <span>
-            {lang === 'fr'
-              ? `Discuter (${onlineNeighborsCount} en ligne)`
-              : `المحادثة (${onlineNeighborsCount} متصل)`}
-          </span>
-        </button>
+
+        <div className="flex items-center gap-1 overflow-x-auto clean-scroll">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F766E] border-b-2 border-[#0F766E] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Newspaper className="w-4 h-4" />
+            <span>{lang === 'fr' ? 'Fil' : 'المستجدات'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={isAdmin ? onOpenCampaigns : onOpenDeclarePayment}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Wallet className="w-4 h-4" />
+            <span>{lang === 'fr' ? 'Cotisations' : 'المساهمات'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenWorks}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Wrench className="w-4 h-4" />
+            <span>{lang === 'fr' ? 'Travaux' : 'الأشغال'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenMessenger('messages')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MessageCircle className="w-4 h-4 text-[#0F766E]" />
+            <span className="tabular-nums">
+              {lang === 'fr' ? `Messenger (${onlineNeighborsCount})` : `المحادثة (${onlineNeighborsCount})`}
+            </span>
+          </button>
+        </div>
       </div>
 
-      {/* 2-Column Facebook-style Layout: Feed + Cotisations/Online Sidebar */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Main Social Feed Column */}
-        <div className="xl:col-span-8 space-y-4">
-          {/* Quick Composer Bar */}
-          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+      {/* 3-Column Facebook Desktop Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT RAIL — Profile & Shortcuts (Facebook-style) */}
+        <aside className="hidden 2xl:block 2xl:col-span-3 space-y-2 sticky top-6">
+          <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-1">
+            <div className="flex items-center gap-3 p-2 rounded-lg">
+              <div className="w-9 h-9 rounded-full bg-[#0F766E] text-white flex items-center justify-center text-xs font-bold shrink-0">
+                {getInitials(currentUser.name)}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 truncate">{currentUser.name}</p>
+                <p className="text-xs text-slate-500 truncate tabular-nums">
+                  {isAdmin
+                    ? lang === 'fr'
+                      ? 'Administration'
+                      : 'الإدارة'
+                    : lang === 'fr'
+                    ? `Lot #${currentUser.lotNumber ?? myUnit?.lotNumber ?? '-'}`
+                    : `الشقة #${currentUser.lotNumber ?? myUnit?.lotNumber ?? '-'}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 my-1.5" />
+
+            <button
+              type="button"
+              onClick={onOpenAnnouncements}
+              className="w-full flex items-center gap-3 px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 rounded-lg cursor-pointer text-start"
+            >
+              <Megaphone className="w-4 h-4 text-[#0F766E] shrink-0" />
+              <span className="truncate">{lang === 'fr' ? 'Annonces officielles' : 'الإعلانات الرسمية'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={isAdmin ? onOpenCampaigns : onOpenDeclarePayment}
+              className="w-full flex items-center gap-3 px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 rounded-lg cursor-pointer text-start"
+            >
+              <Wallet className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span className="truncate">
+                {isAdmin
+                  ? lang === 'fr'
+                    ? 'Appels de fonds'
+                    : 'طلبات المساهمة'
+                  : lang === 'fr'
+                  ? 'Déclarer un paiement'
+                  : 'تسجيل دفع'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenWorks}
+              className="w-full flex items-center gap-3 px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 rounded-lg cursor-pointer text-start"
+            >
+              <Wrench className="w-4 h-4 text-amber-700 shrink-0" />
+              <span className="truncate">{lang === 'fr' ? 'Dépenses & Travaux' : 'المصاريف والأشغال'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenFullChat}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 rounded-lg cursor-pointer text-start"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <MessageSquare className="w-4 h-4 text-[#0F766E] shrink-0" />
+                <span className="truncate">{lang === 'fr' ? 'Discussion voisins' : 'محادثة الجيران'}</span>
+              </span>
+              {onlineNeighborsCount > 0 && (
+                <span className="text-[11px] font-semibold text-emerald-700 tabular-nums shrink-0">
+                  {onlineNeighborsCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenInbox}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 rounded-lg cursor-pointer text-start"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Inbox className="w-4 h-4 text-slate-600 shrink-0" />
+                <span className="truncate">{lang === 'fr' ? 'Messages privés' : 'الرسائل الخاصة'}</span>
+              </span>
+              {unreadInboxCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold tabular-nums shrink-0">
+                  {unreadInboxCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </aside>
+
+        {/* CENTER COLUMN — Stories + Composer + Filter + Facebook Posts */}
+        <div className="lg:col-span-8 2xl:col-span-6 space-y-4">
+          {/* Compact Highlights / Stories Strip (Real Data) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <button
+              type="button"
+              onClick={isAdmin ? onOpenCampaigns : onOpenDeclarePayment}
+              className="bg-white border border-slate-200 hover:border-teal-300 rounded-xl p-3 text-start transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <Wallet className="w-4 h-4 text-[#0F766E]" />
+                <span className="text-[11px] font-semibold text-[#0F766E] tabular-nums">
+                  {paidPercent}%
+                </span>
+              </div>
+              <p className="text-xs font-semibold text-slate-900 truncate">
+                {lang === 'fr' ? 'Cotisations' : 'المساهمات'}
+              </p>
+              <p className="text-[11px] text-slate-500 tabular-nums truncate">
+                {summary.paidCount} / 40 {lang === 'fr' ? 'à jour' : 'مسدد'}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenMessenger('online')}
+              className="bg-white border border-slate-200 hover:border-emerald-300 rounded-xl p-3 text-start transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <Users className="w-4 h-4 text-emerald-700" />
+                <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+              </div>
+              <p className="text-xs font-semibold text-slate-900 truncate">
+                {lang === 'fr' ? 'Voisins en ligne' : 'الجيران المتصلون'}
+              </p>
+              <p className="text-[11px] text-slate-500 tabular-nums truncate">
+                {onlineNeighborsCount}{' '}
+                {lang === 'fr'
+                  ? `connecté${onlineNeighborsCount > 1 ? 's' : ''}`
+                  : 'متصل'}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (pinnedPosts[0]) {
+                  setCategoryFilter(pinnedPosts[0].category);
+                } else {
+                  setCategoryFilter('all');
+                }
+              }}
+              className="col-span-2 sm:col-span-1 bg-white border border-slate-200 hover:border-teal-300 rounded-xl p-3 text-start transition-colors cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <Pin className="w-4 h-4 text-amber-700" />
+                <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
+                  {pinnedPosts.length}
+                </span>
+              </div>
+              <p className="text-xs font-semibold text-slate-900 truncate">
+                {lang === 'fr' ? 'Infos épinglées' : 'منشورات مثبتة'}
+              </p>
+              <p className="text-[11px] text-slate-500 truncate">
+                {pinnedPosts[0]
+                  ? pinnedPosts[0].title
+                  : lang === 'fr'
+                  ? 'Voir tout le fil'
+                  : 'عرض الكل'}
+              </p>
+            </button>
+          </div>
+
+          {/* Facebook-style Composer Card */}
+          <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-teal-50 border border-teal-200 text-[#0F766E] flex items-center justify-center text-xs font-bold shrink-0">
                 {getInitials(currentUser.name)}
               </div>
-              {isAdmin ? (
-                <button
-                  type="button"
-                  onClick={openCreateModal}
-                  className="flex-1 text-start px-4 py-2.5 text-sm text-slate-500 bg-slate-100 hover:bg-slate-200/80 rounded-full cursor-pointer transition-colors truncate"
-                >
-                  {lang === 'fr'
-                    ? 'Publier une info, un avis de travaux ou une réunion...'
-                    : 'انشر خبراً أو إعلان أشغال أو موعد اجتماع لجميع الجيران...'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onOpenMessenger('messages')}
-                  className="flex-1 text-start px-4 py-2.5 text-sm text-slate-500 bg-slate-100 hover:bg-slate-200/80 rounded-full cursor-pointer transition-colors truncate"
-                >
-                  {lang === 'fr'
-                    ? 'Écrire aux voisins dans la discussion instantanée...'
-                    : 'اكتب رسالة لجميع الجيران في المحادثة الفورية...'}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() =>
+                  isAdmin ? openCreateModal('information') : onOpenMessenger('messages')
+                }
+                className="flex-1 text-start px-4 py-2.5 text-sm text-slate-500 bg-[#F0F2F5] hover:bg-slate-200/80 rounded-full cursor-pointer transition-colors truncate"
+              >
+                {isAdmin
+                  ? lang === 'fr'
+                    ? `Quoi de neuf dans l’immeuble, ${currentUser.name} ?`
+                    : `ما الجديد في الإقامة، ${currentUser.name}؟`
+                  : lang === 'fr'
+                  ? `Envie d’échanger avec vos voisins, ${currentUser.name} ?`
+                  : `تحدث مع جيرانك مباشرة، ${currentUser.name}؟`}
+              </button>
             </div>
 
-            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="pt-2 border-t border-slate-100 grid grid-cols-3 gap-1">
               {isAdmin ? (
                 <>
                   <button
                     type="button"
-                    onClick={openCreateModal}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F766E] hover:bg-teal-50 rounded-lg cursor-pointer"
+                    onClick={() => openCreateModal('information')}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>{lang === 'fr' ? 'Nouvelle publication' : 'منشور جديد'}</span>
+                    <ImageIcon className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="truncate">{lang === 'fr' ? 'Photo / Avis' : 'صورة / إعلان'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => onOpenMessenger('messages')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                    onClick={() => openCreateModal('travaux')}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
                   >
-                    <MessageCircle className="w-4 h-4 text-[#0F766E]" />
-                    <span>{lang === 'fr' ? 'Salon des voisins' : 'محادثة الجيران'}</span>
+                    <Wrench className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span className="truncate">{lang === 'fr' ? 'Travaux' : 'أشغال'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openCreateModal('reunion')}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    <Users className="w-4 h-4 text-[#0F766E] shrink-0" />
+                    <span className="truncate">{lang === 'fr' ? 'Réunion' : 'اجتماع'}</span>
                   </button>
                 </>
               ) : (
@@ -314,22 +652,26 @@ export function CommunityFeedView({
                   <button
                     type="button"
                     onClick={() => onOpenMessenger('messages')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F766E] hover:bg-teal-50 rounded-lg cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
                   >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>{lang === 'fr' ? 'Ouvrir la discussion' : 'فتح المحادثة'}</span>
+                    <MessageCircle className="w-4 h-4 text-[#0F766E] shrink-0" />
+                    <span className="truncate">{lang === 'fr' ? 'Discussion' : 'محادثة'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onOpenMessenger('online')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer tabular-nums"
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
                   >
-                    <Users className="w-4 h-4 text-emerald-700" />
-                    <span>
-                      {lang === 'fr'
-                        ? `${onlineNeighborsCount} voisin${onlineNeighborsCount > 1 ? 's' : ''} en ligne`
-                        : `${onlineNeighborsCount} جار متصل`}
-                    </span>
+                    <Users className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="truncate">{lang === 'fr' ? 'En ligne' : 'المتصلون'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenInbox}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    <Inbox className="w-4 h-4 text-slate-600 shrink-0" />
+                    <span className="truncate">{lang === 'fr' ? 'Admin' : 'الإدارة'}</span>
                   </button>
                 </>
               )}
@@ -344,7 +686,7 @@ export function CommunityFeedView({
               className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 categoryFilter === 'all'
                   ? 'bg-[#0F766E] text-white'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
               {lang === 'fr' ? 'Tout' : 'الكل'}
@@ -357,7 +699,7 @@ export function CommunityFeedView({
                 className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   categoryFilter === cat
                     ? 'bg-[#0F766E] text-white'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
               >
                 {ANNOUNCEMENT_LABELS[lang][cat]}
@@ -371,7 +713,7 @@ export function CommunityFeedView({
             </div>
           )}
 
-          {/* Facebook-Style Publication Cards */}
+          {/* Facebook-Style Posts */}
           <div className="space-y-4">
             {filteredPosts.map((ann) => {
               const safeImg = safeRenderUrl(ann.imageUrl);
@@ -379,13 +721,33 @@ export function CommunityFeedView({
               const isBusy = busyId === ann.announcementId;
               const isConfirming = confirmDeleteId === ann.announcementId;
 
+              const postReactions = reactionsByPost.get(ann.announcementId) || [];
+              const postComments = commentsByPost.get(ann.announcementId) || [];
+              const myReaction = postReactions.find((r) => r.actorId === currentUser.id) || null;
+              const myReactionMeta = myReaction ? getReactionMeta(myReaction.type) : null;
+
+              // Unique top reaction emojis in order of frequency
+              const reactionCounts = new Map<ReactionType, number>();
+              for (const r of postReactions) {
+                reactionCounts.set(r.type, (reactionCounts.get(r.type) || 0) + 1);
+              }
+              const topReactionTypes = [...reactionCounts.entries()]
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 3)
+                .map(([t]) => t);
+
+              const commentsOpen = Boolean(expandedComments[ann.announcementId]);
+              const pickerOpen = openPickerPostId === ann.announcementId;
+              const showReactors = reactionsListPostId === ann.announcementId;
+              const draft = commentDrafts[ann.announcementId] || '';
+
               return (
                 <article
                   key={ann.announcementId}
-                  className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+                  className="bg-white border border-slate-200 rounded-xl overflow-visible"
                 >
                   {/* Post Header */}
-                  <div className="p-4 sm:p-5 pb-3 flex items-start justify-between gap-3">
+                  <div className="p-4 pb-2.5 flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <img
                         src="/assets/aistudio/1798732418279_74a01c28.png"
@@ -409,7 +771,7 @@ export function CommunityFeedView({
                           <span>{ANNOUNCEMENT_LABELS[lang][ann.category]}</span>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">
-                            {formatDate(ann.createdAt.slice(0, 10), lang)}
+                            {formatRelativeTime(ann.createdAt, lang)}
                           </span>
                         </div>
                       </div>
@@ -430,16 +792,8 @@ export function CommunityFeedView({
                               ? 'Épingler'
                               : 'تثبيت'
                           }
-                          aria-label={
-                            ann.pinned
-                              ? lang === 'fr'
-                                ? 'Désépingler'
-                                : 'إلغاء التثبيت'
-                              : lang === 'fr'
-                              ? 'Épingler'
-                              : 'تثبيت'
-                          }
-                          className={`p-1.5 rounded-lg cursor-pointer disabled:opacity-50 ${
+                          aria-label={ann.pinned ? 'Désépingler' : 'Épingler'}
+                          className={`p-1.5 rounded-full cursor-pointer disabled:opacity-50 ${
                             ann.pinned
                               ? 'text-[#0F766E] bg-teal-50'
                               : 'text-slate-500 hover:bg-slate-100'
@@ -453,7 +807,7 @@ export function CommunityFeedView({
                           onClick={() => openEditModal(ann)}
                           title={lang === 'fr' ? 'Modifier' : 'تعديل'}
                           aria-label={lang === 'fr' ? 'Modifier' : 'تعديل'}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                          className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
@@ -484,7 +838,7 @@ export function CommunityFeedView({
                             onClick={() => setConfirmDeleteId(ann.announcementId)}
                             title={lang === 'fr' ? 'Supprimer' : 'حذف'}
                             aria-label={lang === 'fr' ? 'Supprimer' : 'حذف'}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
+                            className="p-1.5 rounded-full text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -493,12 +847,12 @@ export function CommunityFeedView({
                     )}
                   </div>
 
-                  {/* Post Content */}
-                  <div className="px-4 sm:px-5 pb-4 space-y-2">
-                    <h2 className="text-base font-bold text-slate-900 leading-snug">
+                  {/* Post Text */}
+                  <div className="px-4 pb-3 space-y-1.5">
+                    <h2 className="text-[15px] font-bold text-slate-900 leading-snug">
                       <TranslatedText text={ann.title} lang={lang} />
                     </h2>
-                    <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                    <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
                       <TranslatedText text={ann.content} lang={lang} showOriginalToggle />
                     </p>
                     {safeLink && (
@@ -514,7 +868,7 @@ export function CommunityFeedView({
                     )}
                   </div>
 
-                  {/* Post Image (full-width Facebook-style frame) */}
+                  {/* Post Full-Bleed Image */}
                   {safeImg && (
                     <button
                       type="button"
@@ -525,33 +879,303 @@ export function CommunityFeedView({
                         src={safeImg}
                         alt={ann.title}
                         referrerPolicy="no-referrer"
-                        className="w-full max-h-[420px] object-cover"
+                        className="w-full max-h-[440px] object-cover"
                       />
                     </button>
                   )}
 
-                  {/* Post Footer Action */}
-                  <div className="px-4 py-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                  {/* Engagement Summary Bar (Facebook-style) */}
+                  {(postReactions.length > 0 || postComments.length > 0) && (
+                    <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReactionsListPostId((prev) =>
+                            prev === ann.announcementId ? null : ann.announcementId
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 hover:underline cursor-pointer"
+                      >
+                        {topReactionTypes.length > 0 && (
+                          <span className="inline-flex items-center -space-x-1 rtl:space-x-reverse">
+                            {topReactionTypes.map((rt) => (
+                              <span
+                                key={rt}
+                                className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border border-slate-200 text-xs"
+                              >
+                                {getReactionMeta(rt).emoji}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                        {postReactions.length > 0 && (
+                          <span className="tabular-nums">{postReactions.length}</span>
+                        )}
+                      </button>
+
+                      {postComments.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedComments((prev) => ({
+                              ...prev,
+                              [ann.announcementId]: !prev[ann.announcementId],
+                            }))
+                          }
+                          className="hover:underline cursor-pointer tabular-nums"
+                        >
+                          {lang === 'fr'
+                            ? `${postComments.length} commentaire${postComments.length > 1 ? 's' : ''}`
+                            : `${postComments.length} تعليق`}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Who Reacted Expandable List */}
+                  {showReactors && postReactions.length > 0 && (
+                    <div className="mx-4 mb-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1">
+                      <div className="flex items-center justify-between text-slate-600 font-semibold">
+                        <span>{lang === 'fr' ? 'Réactions' : 'التفاعلات'}</span>
+                        <button
+                          type="button"
+                          onClick={() => setReactionsListPostId(null)}
+                          className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {postReactions.map((r) => (
+                          <span key={r.reactionId} className="inline-flex items-center gap-1 text-slate-700">
+                            <span>{getReactionMeta(r.type).emoji}</span>
+                            <span>{r.actorName}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Action Bar: J'aime / Commenter / Partager */}
+                  <div className="mx-3 py-1 border-t border-slate-100 grid grid-cols-3 gap-1 relative">
+                    <div
+                      className="relative"
+                      onMouseLeave={() => {
+                        if (openPickerPostId === ann.announcementId) {
+                          setOpenPickerPostId(null);
+                        }
+                      }}
+                    >
+                      {pickerOpen && (
+                        <div className="absolute bottom-full start-0 mb-1.5 z-20 flex items-center gap-1 bg-white border border-slate-200 rounded-full shadow-lg px-2 py-1">
+                          {REACTIONS.map((react) => (
+                            <button
+                              key={react.type}
+                              type="button"
+                              title={lang === 'fr' ? react.labelFr : react.labelAr}
+                              onClick={async () => {
+                                setOpenPickerPostId(null);
+                                await onReact(ann.announcementId, react.type);
+                              }}
+                              className="w-8 h-8 flex items-center justify-center text-lg rounded-full hover:scale-125 hover:bg-slate-50 transition-transform cursor-pointer"
+                            >
+                              {react.emoji}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (myReaction) {
+                            await onReact(ann.announcementId, null);
+                          } else {
+                            await onReact(ann.announcementId, 'like');
+                          }
+                        }}
+                        onMouseEnter={() => setOpenPickerPostId(ann.announcementId)}
+                        className={`w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap transition-colors ${
+                          myReactionMeta ? myReactionMeta.textClass : 'text-slate-600'
+                        }`}
+                      >
+                        {myReactionMeta ? (
+                          <span className="text-sm leading-none">{myReactionMeta.emoji}</span>
+                        ) : (
+                          <ThumbsUp className="w-4 h-4" />
+                        )}
+                        <span>
+                          {myReactionMeta
+                            ? lang === 'fr'
+                              ? myReactionMeta.labelFr
+                              : myReactionMeta.labelAr
+                            : lang === 'fr'
+                            ? "J'aime"
+                            : 'أعجبني'}
+                        </span>
+                      </button>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() => onOpenMessenger('messages')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                      onClick={() => focusCommentInput(ann.announcementId)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
                     >
-                      <MessageCircle className="w-4 h-4 text-[#0F766E]" />
-                      <span>
-                        {lang === 'fr' ? 'En discuter avec les voisins' : 'مناقشة مع الجيران'}
-                      </span>
+                      <MessageCircle className="w-4 h-4" />
+                      <span>{lang === 'fr' ? 'Commenter' : 'تعليق'}</span>
                     </button>
+
                     <button
                       type="button"
-                      onClick={() => onOpenMessenger('online')}
-                      className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer tabular-nums"
+                      onClick={() => void handleShare(ann)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap"
                     >
-                      {lang === 'fr'
-                        ? `${onlineNeighborsCount} en ligne`
-                        : `${onlineNeighborsCount} متصل`}
+                      <Share2 className="w-4 h-4" />
+                      <span>{lang === 'fr' ? 'Partager' : 'مشاركة'}</span>
                     </button>
                   </div>
+
+                  {/* Comments Thread & Composer */}
+                  {(commentsOpen || postComments.length > 0) && (
+                    <div className="px-4 py-3 border-t border-slate-100 space-y-3 bg-slate-50/50 rounded-b-xl">
+                      {/* Show all or last 2 comments */}
+                      {(commentsOpen ? postComments : postComments.slice(-2)).map((cmt) => {
+                        const canDeleteComment = isAdmin || cmt.authorId === currentUser.id;
+                        return (
+                          <div key={cmt.commentId} className="flex items-start gap-2 group">
+                            <div className="w-8 h-8 rounded-full bg-teal-50 border border-teal-200 text-[#0F766E] flex items-center justify-center text-[11px] font-semibold shrink-0 mt-0.5">
+                              {getInitials(cmt.authorName)}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="inline-block max-w-full bg-[#F0F2F5] rounded-2xl px-3 py-2">
+                                <p className="text-xs font-semibold text-slate-900">
+                                  {cmt.authorName}
+                                  {cmt.authorRole === 'admin'
+                                    ? lang === 'fr'
+                                      ? ' · Admin'
+                                      : ' · الإدارة'
+                                    : cmt.lotNumber
+                                    ? ` · Lot #${cmt.lotNumber}`
+                                    : ''}
+                                </p>
+                                <p className="text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed">
+                                  {lang === 'ar' ? (
+                                    <TranslatedText text={cmt.text} lang={lang} />
+                                  ) : (
+                                    cmt.text
+                                  )}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-3 mt-0.5 px-2 text-[11px] text-slate-500">
+                                <span className="tabular-nums">
+                                  {formatRelativeTime(cmt.createdAt, lang)}
+                                </span>
+                                {canDeleteComment && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await onDeleteComment(cmt.commentId);
+                                    }}
+                                    className="text-slate-400 hover:text-red-600 cursor-pointer"
+                                  >
+                                    {lang === 'fr' ? 'Supprimer' : 'حذف'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {!commentsOpen && postComments.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedComments((prev) => ({ ...prev, [ann.announcementId]: true }))
+                          }
+                          className="text-xs font-semibold text-slate-600 hover:underline cursor-pointer ps-10"
+                        >
+                          {lang === 'fr'
+                            ? `Voir les ${postComments.length} commentaires`
+                            : `عرض جميع التعليقات (${postComments.length})`}
+                        </button>
+                      )}
+
+                      {/* Rounded Pill Comment Composer */}
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleCommentSubmit(ann.announcementId);
+                        }}
+                        className="flex items-start gap-2"
+                      >
+                        <div className="w-8 h-8 rounded-full bg-[#0F766E] text-white flex items-center justify-center text-[11px] font-semibold shrink-0 mt-0.5">
+                          {getInitials(currentUser.name)}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center gap-1.5 bg-[#F0F2F5] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#0F766E]/25 border border-transparent focus-within:border-[#0F766E]/40 rounded-full px-3 py-1.5">
+                            <input
+                              ref={(el) => {
+                                commentRefs.current[ann.announcementId] = el;
+                              }}
+                              type="text"
+                              value={draft}
+                              onChange={(e) =>
+                                setCommentDrafts((prev) => ({
+                                  ...prev,
+                                  [ann.announcementId]: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                lang === 'fr' ? 'Écrire un commentaire...' : 'اكتب تعليقاً...'
+                              }
+                              className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 placeholder:text-slate-500 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEmojiPostId((prev) =>
+                                  prev === ann.announcementId ? null : ann.announcementId
+                                )
+                              }
+                              aria-label={lang === 'fr' ? 'Émojis' : 'رموز تعبيرية'}
+                              className="p-1 text-slate-500 hover:text-[#0F766E] cursor-pointer"
+                            >
+                              <Smile className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={!draft.trim() || commentBusyId === ann.announcementId}
+                              aria-label={lang === 'fr' ? 'Envoyer' : 'إرسال'}
+                              className="p-1 text-[#0F766E] disabled:text-slate-300 cursor-pointer"
+                            >
+                              <Send className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          {emojiPostId === ann.announcementId && (
+                            <div className="inline-flex flex-wrap gap-1 p-1.5 bg-white border border-slate-200 rounded-xl">
+                              {COMMENT_EMOJIS.map((em) => (
+                                <button
+                                  key={em}
+                                  type="button"
+                                  onClick={() =>
+                                    setCommentDrafts((prev) => ({
+                                      ...prev,
+                                      [ann.announcementId]: (prev[ann.announcementId] || '') + em,
+                                    }))
+                                  }
+                                  className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-slate-100 text-base cursor-pointer"
+                                >
+                                  {em}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </form>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -560,14 +1184,18 @@ export function CommunityFeedView({
               <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3 text-sm text-slate-500">
                 <Megaphone className="w-6 h-6 mx-auto text-slate-400" />
                 <p>
-                  {lang === 'fr'
+                  {searchQuery
+                    ? lang === 'fr'
+                      ? 'Aucune publication ne correspond à votre recherche.'
+                      : 'لا توجد منشورات تطابق بحثك.'
+                    : lang === 'fr'
                     ? 'Aucune publication dans cette catégorie pour le moment.'
                     : 'لا توجد منشورات في هذه الفئة حالياً.'}
                 </p>
                 {isAdmin && (
                   <button
                     type="button"
-                    onClick={openCreateModal}
+                    onClick={() => openCreateModal('information')}
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
@@ -579,16 +1207,16 @@ export function CommunityFeedView({
           </div>
         </div>
 
-        {/* Right Sidebar: Cotisations + Online Neighbors + Live Chat Preview */}
-        <aside className="xl:col-span-4 space-y-4 xl:sticky xl:top-6">
-          {/* Cotisations Summary Card */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        {/* RIGHT RAIL — Cotisations + Messenger Contacts (Facebook-style) */}
+        <aside className="lg:col-span-4 2xl:col-span-3 space-y-4 lg:sticky lg:top-6">
+          {/* Cotisations en cours */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs text-slate-500">
+                <p className="text-[11px] font-medium text-slate-500">
                   {lang === 'fr' ? 'Cotisations en cours' : 'المساهمات الجارية'}
                 </p>
-                <h2 className="text-base font-bold text-slate-900 truncate">
+                <h2 className="text-sm font-bold text-slate-900 truncate">
                   {activeCampaign ? (
                     <TranslatedText text={activeCampaign.title} lang={lang} />
                   ) : lang === 'fr' ? (
@@ -598,33 +1226,31 @@ export function CommunityFeedView({
                   )}
                 </h2>
               </div>
-              <Wallet className="w-5 h-5 text-[#0F766E] shrink-0" />
+              <Wallet className="w-4 h-4 text-[#0F766E] shrink-0 mt-0.5" />
             </div>
 
             {isAdmin ? (
               <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
-                    <p className="text-slate-500 mb-0.5">{lang === 'fr' ? 'Encaissé' : 'المحصّل'}</p>
-                    <p className="text-sm font-bold text-slate-900 tabular-nums">
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-2.5 bg-slate-50 rounded-lg">
+                    <p className="text-[11px] text-slate-500">{lang === 'fr' ? 'Encaissé' : 'المحصّل'}</p>
+                    <p className="text-xs font-bold text-slate-900 tabular-nums mt-0.5">
                       {formatMoney(summary.totalCollected, currency, lang)}
                     </p>
                   </div>
-                  <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
-                    <p className="text-slate-500 mb-0.5">{lang === 'fr' ? 'Solde net' : 'الرصيد الصافي'}</p>
-                    <p className="text-sm font-bold text-[#0F766E] tabular-nums">
+                  <div className="p-2.5 bg-slate-50 rounded-lg">
+                    <p className="text-[11px] text-slate-500">{lang === 'fr' ? 'Solde net' : 'الصافي'}</p>
+                    <p className="text-xs font-bold text-[#0F766E] tabular-nums mt-0.5">
                       {formatMoney(summary.netBalance, currency, lang)}
                     </p>
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-600">
-                      {lang === 'fr' ? 'Voisins à jour' : 'الشقق المسددة'}
-                    </span>
+                    <span className="text-slate-600">{lang === 'fr' ? 'À jour' : 'مسدد'}</span>
                     <span className="font-semibold text-slate-900 tabular-nums">
-                      {summary.paidCount} / 40 ({paidPercent}%)
+                      {summary.paidCount}/40 ({paidPercent}%)
                     </span>
                   </div>
                   <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -635,19 +1261,11 @@ export function CommunityFeedView({
                   </div>
                 </div>
 
-                {activeCampaign && (
-                  <p className="text-xs text-slate-500 tabular-nums">
-                    {lang === 'fr'
-                      ? `Part / lot : ${formatMoney(activeCampaign.amountPerUnit, currency, lang)} · Échéance : ${formatDate(activeCampaign.dueDate, lang)}`
-                      : `مبلغ الشقة: ${formatMoney(activeCampaign.amountPerUnit, currency, lang)} · الأجل: ${formatDate(activeCampaign.dueDate, lang)}`}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={onOpenPayments}
-                    className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer whitespace-nowrap"
+                    className="flex-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer whitespace-nowrap"
                   >
                     {lang === 'fr'
                       ? `Paiements${pendingPaymentsCount > 0 ? ` (${pendingPaymentsCount})` : ''}`
@@ -656,47 +1274,43 @@ export function CommunityFeedView({
                   <button
                     type="button"
                     onClick={onOpenCampaigns}
-                    className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
                   >
-                    {lang === 'fr' ? 'Appels de fonds' : 'طلبات المساهمة'}
+                    {lang === 'fr' ? 'Appels' : 'الطلبات'}
                   </button>
                 </div>
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-600">
                     {myUnit
                       ? lang === 'fr'
-                        ? `Votre lot #${myUnit.lotNumber}`
-                        : `شقتك #${myUnit.lotNumber}`
+                        ? `Lot #${myUnit.lotNumber}`
+                        : `الشقة #${myUnit.lotNumber}`
                       : lang === 'fr'
-                      ? 'Votre situation'
-                      : 'وضعيتك'}
+                      ? 'Ma situation'
+                      : 'وضعيتي'}
                   </span>
                   {myStatus && <UnitStatusIndicator status={myStatus.status} lang={lang} />}
                 </div>
-
-                <div className="p-3 bg-slate-50 rounded-lg border border-slate-100 flex items-center justify-between gap-2">
+                <div className="p-2.5 bg-slate-50 rounded-lg flex items-center justify-between">
                   <span className="text-xs text-slate-600">
-                    {lang === 'fr' ? 'Reste à payer' : 'المبلغ المتبقي'}
+                    {lang === 'fr' ? 'Reste' : 'المتبقي'}
                   </span>
                   <span
-                    className={`text-base font-bold tabular-nums ${
+                    className={`text-sm font-bold tabular-nums ${
                       myBalance > 0 ? 'text-amber-700' : 'text-emerald-700'
                     }`}
                   >
                     {formatMoney(myBalance, currency, lang)}
                   </span>
                 </div>
-
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-600">
-                      {lang === 'fr' ? 'Progression bâtiment' : 'تقدم العمارة'}
-                    </span>
+                    <span className="text-slate-600">{lang === 'fr' ? 'Bâtiment' : 'العمارة'}</span>
                     <span className="font-semibold text-slate-900 tabular-nums">
-                      {summary.paidCount} / 40 ({paidPercent}%)
+                      {summary.paidCount}/40 ({paidPercent}%)
                     </span>
                   </div>
                   <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -706,68 +1320,54 @@ export function CommunityFeedView({
                     />
                   </div>
                 </div>
-
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {activeCampaign && (
-                    <button
-                      type="button"
-                      onClick={onOpenDeclarePayment}
-                      className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer whitespace-nowrap"
-                    >
-                      {lang === 'fr' ? 'Déclarer un paiement' : 'تسجيل دفع'}
-                    </button>
-                  )}
+                {activeCampaign && (
                   <button
                     type="button"
-                    onClick={onOpenWorks}
-                    className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                    onClick={onOpenDeclarePayment}
+                    className="w-full px-3 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D625B] rounded-lg cursor-pointer"
                   >
-                    {lang === 'fr' ? 'Dépenses' : 'المصاريف'}
+                    {lang === 'fr' ? 'Déclarer un paiement' : 'تسجيل دفع'}
                   </button>
-                </div>
+                )}
               </div>
             )}
           </section>
 
-          {/* Online Neighbors Card */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span
-                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                    onlineNeighborsCount > 0 ? 'bg-emerald-500' : 'bg-slate-300'
-                  }`}
-                  aria-hidden="true"
-                />
-                <h2 className="text-sm font-bold text-slate-900">
-                  {lang === 'fr' ? 'Voisins en ligne' : 'الجيران المتصلون'}
-                </h2>
-              </div>
-              <span className="text-xs font-semibold text-slate-600 tabular-nums">
+          {/* Facebook Messenger Right-Rail: Contacts (Voisins en ligne) */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold text-slate-700">
+                {lang === 'fr' ? 'Contacts · En ligne' : 'جهات الاتصال · متصلون'}
+              </h2>
+              <span className="text-xs font-semibold text-emerald-700 tabular-nums">
                 {onlineNeighbors.length}
               </span>
             </div>
 
             {onlineNeighbors.length === 0 ? (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 py-2">
                 {lang === 'fr'
-                  ? 'Aucun voisin connecté pour le moment.'
+                  ? 'Aucun voisin connecté actuellement.'
                   : 'لا يوجد جيران متصلون حالياً.'}
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100 max-h-56 overflow-y-auto clean-scroll">
-                {onlineNeighbors.slice(0, 12).map((u) => (
-                  <li key={u.id} className="py-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
+              <ul className="space-y-0.5 max-h-60 overflow-y-auto clean-scroll">
+                {onlineNeighbors.slice(0, 15).map((u) => (
+                  <li key={u.id}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenMessenger('messages')}
+                      className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-100 text-start cursor-pointer"
+                    >
                       <div className="relative w-8 h-8 rounded-full bg-teal-50 border border-teal-200 text-[#0F766E] flex items-center justify-center text-[11px] font-semibold shrink-0">
                         {getInitials(u.name)}
                         <span
-                          className="absolute bottom-0 end-0 w-2 h-2 rounded-full bg-emerald-500 border border-white"
+                          className="absolute bottom-0 end-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"
                           aria-hidden="true"
                         />
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 truncate">{u.name}</p>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-slate-900 truncate">{u.name}</p>
                         <p className="text-[11px] text-slate-500 tabular-nums truncate">
                           {u.role === 'admin'
                             ? lang === 'fr'
@@ -778,7 +1378,7 @@ export function CommunityFeedView({
                             : `الشقة #${u.lotNumber ?? '-'}`}
                         </p>
                       </div>
-                    </div>
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -786,46 +1386,46 @@ export function CommunityFeedView({
 
             <button
               type="button"
-              onClick={() => onOpenMessenger('online')}
-              className="w-full px-3 py-2 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 rounded-lg cursor-pointer"
+              onClick={() => onOpenMessenger('messages')}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0F766E] bg-teal-50 hover:bg-teal-100 rounded-lg cursor-pointer"
             >
-              {lang === 'fr' ? 'Ouvrir la bulle de discussion' : 'فتح فقاعة المحادثة'}
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>{lang === 'fr' ? 'Ouvrir Messenger' : 'فتح المحادثة'}</span>
             </button>
           </section>
 
-          {/* Latest Instant Chat Messages Preview */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-slate-900">
+          {/* Latest Instant Chat Messages */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold text-slate-700">
                 {lang === 'fr' ? 'Discussion instantanée' : 'المحادثة الفورية'}
               </h2>
               <button
                 type="button"
                 onClick={() => onOpenMessenger('messages')}
-                className="text-xs font-semibold text-[#0F766E] hover:underline cursor-pointer"
+                className="text-[11px] font-semibold text-[#0F766E] hover:underline cursor-pointer"
               >
-                {lang === 'fr' ? 'Tout voir' : 'عرض الكل'}
+                {lang === 'fr' ? 'Tout voir' : 'الكل'}
               </button>
             </div>
-
             {latestChat.length === 0 ? (
               <p className="text-xs text-slate-500">
                 {lang === 'fr' ? 'Aucun message récent.' : 'لا توجد رسائل حديثة.'}
               </p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="space-y-1.5">
                 {latestChat.map((m) => (
                   <button
                     key={m.messageId}
                     type="button"
                     onClick={() => onOpenMessenger('messages')}
-                    className="w-full text-start p-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer space-y-0.5"
+                    className="w-full text-start p-2 rounded-lg bg-[#F0F2F5] hover:bg-slate-200/70 transition-colors cursor-pointer space-y-0.5"
                   >
                     <p className="text-[11px] font-semibold text-slate-900 truncate">
                       {m.senderName}
                       {m.lotNumber ? ` · Lot #${m.lotNumber}` : ''}
                     </p>
-                    <p className="text-xs text-slate-600 line-clamp-2">
+                    <p className="text-xs text-slate-700 line-clamp-2">
                       {m.text ? (
                         <TranslatedText text={m.text} lang={lang} />
                       ) : m.attachment?.type === 'image' ? (
@@ -857,8 +1457,8 @@ export function CommunityFeedView({
                   ? 'Modifier la publication'
                   : 'تعديل المنشور'
                 : lang === 'fr'
-                ? 'Nouvelle publication pour les voisins'
-                : 'منشور جديد للجيران'}
+                ? 'Créer une publication'
+                : 'إنشاء منشور جديد'}
             </h3>
             {error && (
               <div className="mb-3 p-2.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg">

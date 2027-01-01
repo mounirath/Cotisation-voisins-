@@ -183,6 +183,29 @@ export interface ServerPasswordResetRequest {
   createdAt: string;
 }
 
+export type ServerReactionType = 'like' | 'love' | 'care' | 'haha' | 'wow' | 'sad';
+
+export interface ServerReaction {
+  reactionId: string;
+  announcementId: string;
+  actorId: string;
+  actorName: string;
+  lotNumber: number;
+  type: ServerReactionType;
+  updatedAt: string;
+}
+
+export interface ServerComment {
+  commentId: string;
+  announcementId: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'admin' | 'tenant';
+  lotNumber: number;
+  text: string;
+  createdAt: string;
+}
+
 export interface ServerDatabase {
   adminCredentials: ServerAdminCredentials | null;
   settings: ServerSettings;
@@ -192,6 +215,8 @@ export interface ServerDatabase {
   payments: ServerPayment[];
   expenses: ServerExpense[];
   announcements: ServerAnnouncement[];
+  reactions: ServerReaction[];
+  comments: ServerComment[];
   chatMessages: ServerChatMessage[];
   inboxMessages: ServerInboxMessage[];
   auditLogs: ServerAuditLog[];
@@ -552,6 +577,8 @@ function createInitialDatabase(): ServerDatabase {
     payments,
     expenses,
     announcements,
+    reactions: [],
+    comments: [],
     chatMessages,
     inboxMessages: [],
     auditLogs: [
@@ -581,6 +608,8 @@ export function getDb(): ServerDatabase {
       const parsed = JSON.parse(raw) as Partial<ServerDatabase>;
       dbCache = {
         ...(parsed as ServerDatabase),
+        reactions: Array.isArray(parsed.reactions) ? parsed.reactions : [],
+        comments: Array.isArray(parsed.comments) ? parsed.comments : [],
         passwordResetRequests: Array.isArray(parsed.passwordResetRequests)
           ? parsed.passwordResetRequests
           : [],
