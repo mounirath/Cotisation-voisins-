@@ -14,6 +14,7 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
+  Newspaper,
   Pencil,
   Plus,
   Settings,
@@ -62,6 +63,8 @@ import { PortalAuthScreen } from './components/PortalAuthScreen';
 import { WorksAndExpensesView } from './components/WorksAndExpensesView';
 import { AnnouncementsView } from './components/AnnouncementsView';
 import { ChatAndInboxView } from './components/ChatAndInboxView';
+import { CommunityFeedView } from './components/CommunityFeedView';
+import { FloatingMessengerBubble } from './components/FloatingMessengerBubble';
 import { AdminCredentialsCard } from './components/AdminCredentialsCard';
 import { HeroPhotoCard } from './components/HeroPhotoCard';
 import { AccessKeysModal } from './components/AccessKeysModal';
@@ -84,6 +87,7 @@ import {
 
 type NavTab =
   | 'dashboard'
+  | 'feed'
   | 'neighbors'
   | 'passwords'
   | 'campaigns'
@@ -117,6 +121,8 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [messengerOpen, setMessengerOpen] = useState(false);
+  const [messengerTab, setMessengerTab] = useState<'messages' | 'online'>('messages');
   const [toast, setToast] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
@@ -471,6 +477,7 @@ export default function App() {
     setInboxMessages([]);
     setOnlineUsers([]);
     setPasswordResetRequests([]);
+    setMessengerOpen(false);
     setActiveTab('dashboard');
   };
 
@@ -521,6 +528,7 @@ export default function App() {
 
   const navItems: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard; count?: number }> = isAdmin
     ? [
+        { id: 'feed', label: lang === 'fr' ? 'Fil & Cotisations' : 'آخر المستجدات', icon: Newspaper },
         { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
         { id: 'neighbors', label: t.navNeighbors, icon: Users },
         {
@@ -538,6 +546,7 @@ export default function App() {
         { id: 'settings', label: lang === 'fr' ? 'Audit & Réglages' : 'الإعدادات والسجل', icon: Settings },
       ]
     : [
+        { id: 'feed', label: lang === 'fr' ? 'Fil & Cotisations' : 'آخر المستجدات', icon: Newspaper },
         { id: 'dashboard', label: lang === 'fr' ? 'Mon espace' : 'حسابي', icon: LayoutDashboard },
         { id: 'works', label: lang === 'fr' ? 'Dépenses & Travaux' : 'المصاريف والأشغال', icon: Wrench },
         { id: 'announcements', label: lang === 'fr' ? 'Annonces' : 'الإعلانات', icon: Megaphone },
@@ -726,9 +735,9 @@ export default function App() {
           </div>
         )}
 
-        {/* Toast */}
+        {/* Toast (offset above Messenger bubble) */}
         {toast && (
-          <div className="fixed bottom-5 end-5 z-50 bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-lg shadow-lg">
+          <div className="fixed bottom-24 end-5 z-50 bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-lg shadow-lg">
             {toast}
           </div>
         )}
@@ -739,6 +748,52 @@ export default function App() {
             <div className="text-sm text-slate-500 py-12 text-center">{t.loading}</div>
           ) : (
             <>
+              {/* FACEBOOK-STYLE COMMUNITY FEED + COTISATIONS */}
+              {activeTab === 'feed' && (
+                <CommunityFeedView
+                  currentUser={user}
+                  lang={lang}
+                  currency={currency}
+                  condoName={condoName}
+                  announcements={announcements}
+                  chatMessages={chatMessages}
+                  onlineUsers={onlineUsers}
+                  activeCampaign={activeCampaign}
+                  summary={summary}
+                  myUnit={myUnit}
+                  myStatus={myStatus}
+                  myBalance={myBalance}
+                  pendingPaymentsCount={pendingPaymentsCount}
+                  onCreatePost={async (payload) => {
+                    await api.createAnnouncement(payload);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Publication ajoutée.' : 'تم نشر المنشور.');
+                  }}
+                  onUpdatePost={async (id, payload) => {
+                    await api.updateAnnouncement(id, payload);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Publication mise à jour.' : 'تم تحديث المنشور.');
+                  }}
+                  onTogglePinPost={async (ann) => {
+                    await api.updateAnnouncement(ann.announcementId, { pinned: !ann.pinned });
+                    await refreshState();
+                  }}
+                  onDeletePost={async (id) => {
+                    await api.deleteAnnouncement(id);
+                    await refreshState();
+                    showToast(lang === 'fr' ? 'Publication supprimée.' : 'تم حذف المنشور.');
+                  }}
+                  onOpenMessenger={(tab = 'messages') => {
+                    setMessengerTab(tab);
+                    setMessengerOpen(true);
+                  }}
+                  onOpenDeclarePayment={() => setDeclareOpen(true)}
+                  onOpenCampaigns={() => setActiveTab('campaigns')}
+                  onOpenPayments={() => setActiveTab('payments')}
+                  onOpenWorks={() => setActiveTab('works')}
+                />
+              )}
+
               {/* DASHBOARD */}
               {activeTab === 'dashboard' && isAdmin && (
                 <div className="space-y-6">
@@ -2257,6 +2312,37 @@ export default function App() {
             await refreshState();
             showToast('Paiement déclaré, en attente de validation.');
           }}
+        />
+      )}
+
+      {/* Floating Messenger-style neighbor chat bubble (hidden only on full-screen chat tab) */}
+      {activeTab !== 'chat' && (
+        <FloatingMessengerBubble
+          currentUser={user}
+          lang={lang}
+          open={messengerOpen}
+          initialTab={messengerTab}
+          onToggleOpen={(next) => setMessengerOpen(next)}
+          chatMessages={chatMessages}
+          onlineUsers={onlineUsers}
+          unreadInboxCount={unreadInboxCount}
+          onChatSent={(msg) =>
+            setChatMessages((prev) =>
+              prev.some((m) => m.messageId === msg.messageId)
+                ? prev
+                : [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            )
+          }
+          onChatDeleted={(id) =>
+            setChatMessages((prev) => prev.filter((m) => m.messageId !== id))
+          }
+          onRefreshChat={async () => {
+            const res = await api.getChat();
+            setChatMessages(res.messages);
+            setOnlineUsers(res.online);
+          }}
+          onOpenFullChat={() => setActiveTab('chat')}
+          onOpenInbox={() => setActiveTab('inbox')}
         />
       )}
     </div>
