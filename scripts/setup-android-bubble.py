@@ -289,6 +289,9 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {{
     private static final String PREFS = "residence54_prefs";
     private static final String KEY_BUBBLE_ENABLED = "bubble_enabled";
+    private static final String KEY_ASKED_OVERLAY = "asked_overlay_once";
+    private static final String KEY_ASKED_NOTIF = "asked_notif_once";
+    private static final int REQ_NOTIF = 5402;
     private boolean bridgeAttached = false;
 
     private boolean canDrawOverlays() {{
@@ -298,6 +301,41 @@ public class MainActivity extends BridgeActivity {{
     private boolean isBubbleEnabled() {{
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         return prefs.getBoolean(KEY_BUBBLE_ENABLED, true);
+    }}
+
+    private void maybeRequestAutoPermissions() {{
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean(KEY_ASKED_NOTIF, false)) {{
+            if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {{
+                prefs.edit().putBoolean(KEY_ASKED_NOTIF, true).apply();
+                requestPermissions(new String[]{{"android.permission.POST_NOTIFICATIONS"}}, REQ_NOTIF);
+                return;
+            }}
+            prefs.edit().putBoolean(KEY_ASKED_NOTIF, true).apply();
+        }}
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && isBubbleEnabled()
+                && !canDrawOverlays()
+                && !prefs.getBoolean(KEY_ASKED_OVERLAY, false)) {{
+            prefs.edit().putBoolean(KEY_ASKED_OVERLAY, true).apply();
+            openOverlayPermissionScreen();
+        }}
+    }}
+
+    private void openOverlayPermissionScreen() {{
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {{
+            return;
+        }}
+        try {{
+            Intent intent = new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())
+            );
+            startActivity(intent);
+        }} catch (Exception ignored) {{
+        }}
     }}
 
     private void attachBubbleBridge() {{
@@ -354,6 +392,22 @@ public class MainActivity extends BridgeActivity {{
         attachBubbleBridge();
         stopBubbleService();
         maybeOpenChatFromIntent(getIntent());
+        maybeRequestAutoPermissions();
+    }}
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {{
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIF) {{
+            SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    && isBubbleEnabled()
+                    && !canDrawOverlays()
+                    && !prefs.getBoolean(KEY_ASKED_OVERLAY, false)) {{
+                prefs.edit().putBoolean(KEY_ASKED_OVERLAY, true).apply();
+                openOverlayPermissionScreen();
+            }}
+        }}
     }}
 
     @Override
@@ -401,19 +455,7 @@ public class MainActivity extends BridgeActivity {{
 
         @JavascriptInterface
         public void openOverlaySettings() {{
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {{
-                return;
-            }}
-            runOnUiThread(() -> {{
-                try {{
-                    Intent intent = new Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:" + getPackageName())
-                    );
-                    startActivity(intent);
-                }} catch (Exception ignored) {{
-                }}
-            }});
+            runOnUiThread(MainActivity.this::openOverlayPermissionScreen);
         }}
     }}
 }}
