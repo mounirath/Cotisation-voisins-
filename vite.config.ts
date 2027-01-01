@@ -12,7 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon-64x64.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['favicon-64x64.png', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
           name: 'Résidence Bâtiment 54',
@@ -22,6 +22,9 @@ export default defineConfig(() => {
           theme_color: '#0F766E',
           background_color: '#F4F6F8',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          categories: ['social', 'lifestyle', 'utilities'],
+          prefer_related_applications: false,
           start_url: '/',
           scope: '/',
           icons: [
