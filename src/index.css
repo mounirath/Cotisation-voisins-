@@ -52,3 +52,51 @@ html[dir="rtl"] body {
     display: none !important;
   }
 }
+
+.floating-chat-anchor {
+  position: fixed;
+  bottom: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  right: 16px;
+  z-index: 9990;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.floating-chat-anchor > * {
+  pointer-events: auto;
+}
+
+html[dir="rtl"] .floating-chat-anchor {
+  right: auto;
+  left: 16px;
+}
+
+.floating-toast-anchor {
+  position: fixed;
+  bottom: 92px;
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 72px);
+  right: 16px;
+  z-index: 9995;
+}
+
+html[dir="rtl"] .floating-toast-anchor {
+  right: auto;
+  left: 16px;
+}
+
+@media (min-width: 640px) {
+  .floating-chat-anchor,
+  .floating-toast-anchor {
+    right: 20px;
+  }
+  html[dir="rtl"] .floating-chat-anchor,
+  html[dir="rtl"] .floating-toast-anchor {
+    right: auto;
+    left: 20px;
+  }
+}
+

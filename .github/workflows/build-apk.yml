@@ -112,6 +112,9 @@ jobs:
               f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#F4F6F8</color>\n</resources>\n')
           PY
 
+      - name: Ajouter la bulle flottante native Android
+        run: python3 scripts/setup-android-bubble.py
+
       - name: Compiler l’APK Debug
         working-directory: android
         run: |

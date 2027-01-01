@@ -71,6 +71,7 @@ export function NotificationsBell({
   onClearAll,
 }: NotificationsBellProps) {
   const [open, setOpen] = useState(false);
+  const [, setBridgeTick] = useState(0);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -211,6 +212,69 @@ export function NotificationsBell({
               </span>
             </div>
           )}
+
+          {typeof window !== 'undefined' &&
+            (window as unknown as {
+              ResidenceBubble?: {
+                isEnabled?: () => boolean;
+                canDrawOverlays?: () => boolean;
+                setEnabled?: (v: boolean) => void;
+                openOverlaySettings?: () => void;
+              };
+            }).ResidenceBubble && (
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                <p className="text-[11px] text-slate-700 leading-snug">
+                  {lang === 'fr'
+                    ? 'Bulle flottante sur l’écran Android'
+                    : 'فقاعة المحادثة العائمة على الشاشة'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const bridge = (
+                      window as unknown as {
+                        ResidenceBubble?: {
+                          isEnabled?: () => boolean;
+                          canDrawOverlays?: () => boolean;
+                          setEnabled?: (v: boolean) => void;
+                          openOverlaySettings?: () => void;
+                        };
+                      }
+                    ).ResidenceBubble;
+                    if (!bridge) return;
+                    if (bridge.canDrawOverlays && !bridge.canDrawOverlays()) {
+                      bridge.openOverlaySettings?.();
+                      return;
+                    }
+                    const next = !(bridge.isEnabled?.() ?? false);
+                    bridge.setEnabled?.(next);
+                    setBridgeTick((n) => n + 1);
+                  }}
+                  className="px-2.5 py-1 text-[11px] font-semibold bg-[#0F766E] hover:bg-[#0D625B] text-white rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {(() => {
+                    const bridge = (
+                      window as unknown as {
+                        ResidenceBubble?: {
+                          isEnabled?: () => boolean;
+                          canDrawOverlays?: () => boolean;
+                        };
+                      }
+                    ).ResidenceBubble;
+                    if (bridge?.canDrawOverlays && !bridge.canDrawOverlays()) {
+                      return lang === 'fr' ? 'Autoriser' : 'السماح';
+                    }
+                    return bridge?.isEnabled?.()
+                      ? lang === 'fr'
+                        ? 'Activée'
+                        : 'مفعّلة'
+                      : lang === 'fr'
+                      ? 'Activer'
+                      : 'تفعيل';
+                  })()}
+                </button>
+              </div>
+            )}
 
           {/* List */}
           <div className="flex-1 overflow-y-auto clean-scroll divide-y divide-slate-100">

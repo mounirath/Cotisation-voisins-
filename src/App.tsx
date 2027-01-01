@@ -189,6 +189,18 @@ export default function App() {
     }
   }, [activeTab, messengerOpen, messengerTab, markNotificationKindRead]);
 
+  // Listen for native Android floating bubble taps (Capacitor APK)
+  useEffect(() => {
+    const onOpenChat = () => {
+      if (activeTabRef.current !== 'chat') {
+        setMessengerTab('messages');
+        setMessengerOpen(true);
+      }
+    };
+    window.addEventListener('residence:open-chat', onOpenChat);
+    return () => window.removeEventListener('residence:open-chat', onOpenChat);
+  }, []);
+
   // Show unread badge count in browser tab title
   useEffect(() => {
     const base = condoName || 'Résidence Bâtiment 54';
@@ -405,9 +417,9 @@ export default function App() {
           if (idx >= 0) {
             const next = [...prev];
             next[idx] = msg;
-            return next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+            return next.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
           }
-          return [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          return [...prev, msg].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
         });
         const viewingChat =
           document.visibilityState === 'visible' &&
@@ -654,7 +666,7 @@ export default function App() {
         <OfflineIndicator lang={lang} />
         {typeof document !== 'undefined' &&
           createPortal(
-            <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 rtl:right-auto rtl:left-5 z-[60] flex flex-col items-end gap-2.5 no-print">
+            <div className="floating-chat-anchor no-print">
               {authChatHintOpen && (
                 <div className="w-[290px] max-w-[calc(100vw-2.5rem)] bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -942,7 +954,7 @@ export default function App() {
 
         {/* Toast (offset above Messenger bubble) */}
         {toast && (
-          <div className="fixed bottom-24 right-5 rtl:right-auto rtl:left-5 z-[65] bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-lg shadow-lg">
+          <div className="floating-toast-anchor bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-lg shadow-lg">
             {toast}
           </div>
         )}
@@ -2578,7 +2590,7 @@ export default function App() {
             setChatMessages((prev) =>
               prev.some((m) => m.messageId === msg.messageId)
                 ? prev
-                : [...prev, msg].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+                : [...prev, msg].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
             )
           }
           onChatDeleted={(id) =>

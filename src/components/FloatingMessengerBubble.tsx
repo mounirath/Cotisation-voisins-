@@ -131,7 +131,7 @@ export function FloatingMessengerBubble({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const sortedMessages = useMemo(
-    () => [...chatMessages].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    () => [...chatMessages].sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')),
     [chatMessages]
   );
 
@@ -295,11 +295,11 @@ export function FloatingMessengerBubble({
 
   return createPortal(
     <>
-      <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 rtl:right-auto rtl:left-5 z-[60] flex flex-col items-end gap-3 no-print">
+      <div className="floating-chat-anchor no-print">
         {open && (
           <section
             aria-label={lang === 'fr' ? 'Bulle de discussion des voisins' : 'محادثة الجيران السريعة'}
-            className="w-[360px] max-w-[calc(100vw-24px)] h-[520px] max-h-[75vh] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-opacity duration-200"
+            className="w-[min(360px,calc(100vw-32px))] h-[520px] max-h-[75vh] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-opacity duration-200"
           >
             {/* Header */}
             <header className="px-3.5 py-2.5 bg-[#0F766E] text-white flex items-center justify-between gap-2 shrink-0">
@@ -783,7 +783,7 @@ export function FloatingMessengerBubble({
       {/* Image Lightbox */}
       {previewImage && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[9999] bg-slate-950/80 flex items-center justify-center p-4"
           onClick={() => setPreviewImage(null)}
         >
           <button
