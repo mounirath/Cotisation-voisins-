@@ -72,14 +72,15 @@ jobs:
 
       - name: Appliquer l’icône Résidence 54 au launcher Android
         run: |
+          if ! python3 -c "import PIL" 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq python3-pil
+          fi
           python3 - <<'PY'
-          import os, subprocess
-          try:
-              from PIL import Image
-          except ImportError:
-              subprocess.check_call(['python3', '-m', 'pip', 'install', '--quiet', 'pillow'])
-              from PIL import Image
+          import os
+          from PIL import Image
 
+          resampling = getattr(Image, 'Resampling', Image).LANCZOS
           src = 'public/pwa-512x512.png'
           res_dir = 'android/app/src/main/res'
           sizes = {
@@ -93,17 +94,22 @@ jobs:
           for folder, px in sizes.items():
               target = os.path.join(res_dir, folder)
               os.makedirs(target, exist_ok=True)
-              resized = img.resize((px, px), Image.LANCZOS)
+              resized = img.resize((px, px), resampling)
               resized.save(os.path.join(target, 'ic_launcher.png'))
               resized.save(os.path.join(target, 'ic_launcher_round.png'))
 
               fg_px = int(round(px * 2.25))
               canvas = Image.new('RGBA', (fg_px, fg_px), (244, 246, 248, 255))
               inner = int(round(fg_px * 0.62))
-              logo = img.resize((inner, inner), Image.LANCZOS)
+              logo = img.resize((inner, inner), resampling)
               offset = ((fg_px - inner) // 2, (fg_px - inner) // 2)
               canvas.paste(logo, offset, logo)
               canvas.save(os.path.join(target, 'ic_launcher_foreground.png'))
+
+          values_dir = os.path.join(res_dir, 'values')
+          os.makedirs(values_dir, exist_ok=True)
+          with open(os.path.join(values_dir, 'ic_launcher_background.xml'), 'w', encoding='utf-8') as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#F4F6F8</color>\n</resources>\n')
           PY
 
       - name: Compiler l’APK Debug
